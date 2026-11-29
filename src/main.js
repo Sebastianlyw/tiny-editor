@@ -6,6 +6,8 @@ import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { showImage } from "./imageview.js";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { startTerminal, setTerminalTheme } from "./terminal.js";
 import { solarizedLight } from "./solarized.js";
@@ -294,6 +296,8 @@ async function openFolder() {
   document.title = "Tiny Editor - " + dir;
   rootDir = dir;
   await invoke("allow_folder", { path: dir });
+  invoke("watch_folder", { root: dir }).catch((e) => (status.textContent = "Cannot watch folder for changes: " + e));
+  loadedDirs.clear();
   index = []; indexLower = []; indexRoot = null;
   buildIndex();
   startTerminal(dir);
@@ -302,12 +306,35 @@ async function openFolder() {
   setStatus();
 }
 
+// Folders whose children are in the tree (lower-case path -> { path, container, depth }),
+// so file-watcher events can refresh them.
+const loadedDirs = new Map();
+const dirKey = (p) => p.replace(/[\\/]+$/, "").toLowerCase(); // "D:\" and "D:" match
+
+// Fills `container` with the entries of `path`. When called again for the same
+// container, items that still exist are kept (with their expanded subfolders).
 async function renderDir(path, container, depth) {
   let entries;
   try { entries = await invoke("list_dir", { path }); }
-  catch (e) { status.textContent = "Error: " + e; return; }
+  catch (e) {
+    if (loadedDirs.has(dirKey(path))) forgetDirs(path); // folder was deleted
+    else status.textContent = "Error: " + e;
+    return;
+  }
+  if (!container.isConnected && container !== tree) return; // removed meanwhile
+  loadedDirs.set(dirKey(path), { path, container, depth });
+  const old = new Map();
+  for (const el of container.children)
+    if (el.title) old.set(el.title.toLowerCase(), el);
   const frag = document.createDocumentFragment();
   for (const e of entries) {
+    const prev = old.get(e.path.toLowerCase());
+    if (prev && !!prev.kids === e.is_dir && prev.title === e.path) {
+      old.delete(e.path.toLowerCase());
+      frag.appendChild(prev);
+      if (prev.kids) frag.appendChild(prev.kids);
+      continue;
+    }
     const el = document.createElement("div");
     el.className = "item";
     el.style.paddingLeft = 6 + depth * 14 + "px";
@@ -316,6 +343,7 @@ async function renderDir(path, container, depth) {
     if (e.is_dir) {
       const kids = document.createElement("div");
       kids.hidden = true;
+      el.kids = kids;
       el.classList.add("dir");
       el.textContent = "▸ " + e.name;
       let loading = null;
@@ -330,16 +358,76 @@ async function renderDir(path, container, depth) {
       attachFile(el, e.path);
     }
   }
-  container.appendChild(frag);
+  for (const el of old.values()) if (el.kids) forgetDirs(el.title);
+  container.replaceChildren(frag);
+}
+
+// Drops `path` and its subfolders from loadedDirs.
+function forgetDirs(path) {
+  const key = dirKey(path);
+  for (const k of loadedDirs.keys())
+    if (k === key || k.startsWith(key + "\\")) loadedDirs.delete(k);
+}
+
+// ---------------------------------------------------------------- external changes
+// The backend watches the opened folder and sends batches of changed paths.
+// The tree, the search index and unmodified open tabs follow the disk.
+listen("fs-change", ({ payload: { root, paths, overflow } }) => {
+  if (!rootDir || !samePath(root.replace(/[\\/]$/, ""), rootDir.replace(/[\\/]$/, ""))) return;
+  // Re-list the folders that contain changed paths (only those shown in the tree).
+  const dirs = new Set();
+  if (overflow) for (const k of loadedDirs.keys()) dirs.add(k);
+  for (const p of paths) dirs.add(dirKey(parentDir(p)));
+  for (const k of dirs) {
+    const d = loadedDirs.get(k);
+    if (d) renderDir(d.path, d.container, d.depth);
+  }
+  // Rebuild the index now if search results are showing, otherwise on next focus.
+  indexAt = 0;
+  if (searchBox.value.trim() && !indexing) buildIndex();
+  const changed = new Set(paths.map((p) => p.toLowerCase()));
+  for (const t of tabs)
+    if (t.kind !== "help" && (overflow || changed.has(t.path.toLowerCase()))) reloadTab(t);
+});
+
+let previewVersion = 0; // cache-buster for previews that load straight from disk
+
+// Brings a tab up to date with the file on disk. Tabs with unsaved edits are left alone.
+async function reloadTab(t) {
+  if (t.binary) {
+    if (t === active && t.mode === "preview") { previewVersion++; setMode("preview"); }
+    return;
+  }
+  if (t.dirty) {
+    if (t === active) status.textContent = `${baseName(t.path)} changed on disk. Your unsaved edits are kept.`;
+    return;
+  }
+  let text;
+  try {
+    text = t.kind === "note"
+      ? await invoke("read_note", { root: rootDir })
+      : await invoke("read_text", { path: t.path });
+  } catch { return; } // deleted or unreadable: keep what the tab shows
+  if (!tabs.includes(t) || t.dirty) return;
+  const state = t === active ? view.state : t.state;
+  if (state.doc.toString() === text) return;
+  const tr = state.update({ changes: { from: 0, to: state.doc.length, insert: text } });
+  if (t === active) {
+    view.dispatch(tr);
+    t.dirty = false; // the update listener marked it dirty
+    setStatus(); renderTabs();
+    if (t.mode === "preview") setMode("preview");
+  } else t.state = tr.state;
 }
 
 const isMd = (p) => /\.(md|markdown)$/i.test(p);
 const isSvg = (p) => /\.svg$/i.test(p);
 const isBitmap = (p) => /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(p);
 const isModel = (p) => /\.(gltf|glb)$/i.test(p);
-const isBinary = (p) => isBitmap(p) || /\.glb$/i.test(p); // no text view
-const hasPreview = (p) => isMd(p) || isSvg(p) || isBitmap(p) || isModel(p);
-let disposeModel = null, modelToken = 0;
+const isPdf = (p) => /\.pdf$/i.test(p);
+const isBinary = (p) => isBitmap(p) || isPdf(p) || /\.glb$/i.test(p); // no text view
+const hasPreview = (p) => isMd(p) || isSvg(p) || isBitmap(p) || isModel(p) || isPdf(p);
+let disposePreview = null, modelToken = 0;
 
 // Opens `path` in its tab (creating one if needed).
 // mode: "preview" | "raw" | undefined (= preview when the file type has one)
@@ -406,30 +494,37 @@ async function openNote() {
 function setMode(mode) {
   const p = active?.path;
   const preview = mode === "preview" && p && hasPreview(p);
-  disposeModel?.(); disposeModel = null; modelToken++;
+  disposePreview?.(); disposePreview = null; modelToken++;
   previewEl.replaceChildren();
   previewEl.classList.toggle("image", !!preview && (isSvg(p) || isBitmap(p)));
   previewEl.classList.toggle("model", !!preview && isModel(p));
+  previewEl.classList.toggle("pdf", !!preview && isPdf(p));
+  // Previews that load from disk get a version query so a reload after an
+  // external change is not served from cache (the asset protocol ignores it).
+  const diskUrl = () => convertFileSrc(p) + "?v=" + previewVersion;
   if (preview && isModel(p)) {
     const token = modelToken;
     status.textContent = "Loading model… " + p;
     import("./gltf.js").then(({ showModel }) => {
       if (token !== modelToken) return; // user moved on
-      disposeModel = showModel(previewEl, p, (err) => (status.textContent = "Cannot load model: " + err));
+      disposePreview = showModel(previewEl, p, (err) => (status.textContent = "Cannot load model: " + err));
       setStatus();
     });
   } else if (preview && isMd(p)) {
     renderMarkdown(previewEl, view.state.doc.toString(), p);
+  } else if (preview && isPdf(p)) {
+    // WebView2's built-in PDF viewer (zoom, search, print); nothing extra is bundled.
+    const frame = document.createElement("iframe");
+    frame.src = diskUrl();
+    frame.title = baseName(p);
+    previewEl.appendChild(frame);
   } else if (preview) {
     // <img> never runs scripts inside an SVG. Bitmaps load straight from disk;
     // SVG uses the editor text so unsaved edits are visible.
-    const img = document.createElement("img");
-    img.src = isSvg(p)
+    const src = isSvg(p)
       ? URL.createObjectURL(new Blob([view.state.doc.toString()], { type: "image/svg+xml" }))
-      : convertFileSrc(p);
-    img.onload = () => img.src.startsWith("blob:") && URL.revokeObjectURL(img.src);
-    img.onerror = () => (status.textContent = "Cannot display image: " + p);
-    previewEl.appendChild(img);
+      : diskUrl();
+    disposePreview = showImage(previewEl, src, () => (status.textContent = "Cannot display image: " + p));
   }
   previewEl.hidden = !preview;
   $("editor").hidden = !!preview;

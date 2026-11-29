@@ -69,6 +69,31 @@ Click a group label to collapse or expand it; the editor keeps showing the
 current file. The x on a group label closes all tabs in that group. Clicking a tab highlights the file in the sidebar.
 
 
+PREVIEWS
+--------
+
+Images (png, jpg, gif, webp, bmp, ico, avif, svg):
+  Mouse wheel     Zoom around the cursor
+  Left-drag       Pan a zoomed image
+  Double-click    Toggle Fit / 100%
+  + / -           Zoom in / out
+  0               Fit to window
+  1               Actual size (100%)
+The buttons at the bottom right do the same.
+
+PDF files open in the built-in viewer, which has its own zoom, search and
+print controls.
+
+
+EXTERNAL CHANGES
+----------------
+
+The opened folder is watched. Files added, removed or renamed outside the
+editor appear in the sidebar and in search automatically. Open tabs without
+unsaved edits reload when the file changes on disk; tabs with unsaved edits
+are left alone.
+
+
 RIGHT-CLICK MENU
 ----------------
 

@@ -12,6 +12,7 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 portable-pty = "0.9.0"
 ignore = "0.4.35"
+notify = { version = "9.0.0", default-features = false }
 
 [profile.release]
 opt-level = "s"

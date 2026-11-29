@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 mod pty;
+mod watch;
 
 #[derive(Serialize)]
 struct Entry {
@@ -140,9 +141,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyState::default())
+        .manage(watch::WatchState::default())
         .invoke_handler(tauri::generate_handler![
             list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text,
-            pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill
+            pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill,
+            watch::watch_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running app");

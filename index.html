@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Tiny Editor</title>
+<style>
+  :root { --bg:#21252b; --fg:#abb2bf; --line:#181a1f; --btn:#3a3f4b; --btnfg:#ddd; --btnhover:#4b5263; --input:#1b1d23; --accent:#528bff; --hover:#2c313a; --active:#3e4451; --activefg:#fff; --termbg:#1e1e1e; --mark:#e5c07b55; --scroll:#4b526399; --scrollhover:#5c6370; }
+  :root.light { --bg:#eee8d5; --fg:#586e75; --line:#d3cbb7; --btn:#e4ddc8; --btnfg:#586e75; --btnhover:#d6cfb8; --input:#fdf6e3; --accent:#268bd2; --hover:#e6dfca; --active:#d9d2bd; --activefg:#073642; --termbg:#fdf6e3; --mark:#b5890040; --scroll:#93a1a166; --scrollhover:#93a1a1; }
+  html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  #app { display: flex; height: 100%; }
+  #side { width: 260px; min-width: 120px; flex-shrink: 0; overflow: hidden; display: flex; flex-direction: column; }
+  #bar { padding: 6px; display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+  button { background: var(--btn); color: var(--btnfg); border: 0; padding: 4px 10px; border-radius: 3px; cursor: pointer; }
+  button:hover { background: var(--btnhover); }
+  .icon { width: 28px; height: 26px; padding: 0; display: grid; place-items: center; background: transparent; color: var(--fg); }
+  .icon svg { width: 18px; height: 18px; }
+  #search { margin: 6px; padding: 4px 6px; background: var(--input); color: var(--fg); border: 1px solid var(--btn); border-radius: 3px; outline: none; }
+  #search:focus { border-color: var(--accent); }
+  #results { flex: 1; overflow: auto; padding: 4px 0; user-select: none; }
+  #tree { flex: 1; overflow: auto; padding: 4px 0; user-select: none; }
+  .item { padding: 2px 6px; white-space: nowrap; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+  .item:hover { background: var(--hover); }
+  .item.active { background: var(--active); color: var(--activefg); }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #statusbar { display: flex; gap: 12px; padding: 4px 10px; border-bottom: 1px solid var(--line); }
+  #status { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #editor { flex: 1; overflow: hidden; }
+  .cm-editor { height: 100%; }
+  #editor { min-height: 60px; }
+  #vsplit { width: 4px; cursor: col-resize; background: var(--line); flex-shrink: 0; }
+  #vsplit:hover, #splitter:hover { background: var(--accent); }
+  #splitter { height: 4px; cursor: row-resize; background: var(--line); }
+  #termwrap { height: 260px; display: flex; flex-direction: column; background: var(--termbg); }
+  #termbar { display: flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 11px; letter-spacing: .5px; }
+  #termtabs { flex: 1; display: flex; gap: 2px; }
+  #termtabs button { font-size: 11px; opacity: .6; border-bottom: 2px solid transparent; border-radius: 0; }
+  #termtabs button.active { opacity: 1; border-bottom-color: var(--accent); }
+  .termpane { height: 100%; }
+  .termpane[hidden] { display: none; }
+  #termbar button { padding: 0 6px; background: transparent; }
+  #term { flex: 1; min-height: 0; padding-left: 6px; }
+  #preview { flex: 1; overflow: auto; padding: 16px 32px; background: var(--input); line-height: 1.6; font-size: 14px; user-select: text; }
+  #preview[hidden], #ctxmenu[hidden] { display: none !important; }
+  #preview h1, #preview h2 { border-bottom: 1px solid var(--line); padding-bottom: .3em; }
+  #preview a { color: var(--accent); }
+  #preview code { font-family: Cascadia Mono, Consolas, monospace; background: var(--hover); padding: 1px 4px; border-radius: 3px; }
+  #preview pre { background: var(--hover); padding: 10px; border-radius: 4px; overflow: auto; }
+  #preview pre code { background: none; padding: 0; }
+  #preview blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--btnhover); opacity: .85; }
+  #preview table { border-collapse: collapse; }
+  #preview th, #preview td { border: 1px solid var(--line); padding: 4px 10px; }
+  #preview img { max-width: 100%; }
+  #preview.image { display: grid; place-items: center; padding: 16px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+  #preview.model { padding: 0; overflow: hidden; }
+  #preview.model canvas { display: block; }
+  #preview.image img { max-height: 100%; object-fit: contain; }
+  #ctxmenu { position: fixed; z-index: 10; min-width: 110px; padding: 4px 0; background: var(--bg); border: 1px solid var(--btnhover); border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  #ctxmenu .item { padding: 4px 14px; }
+  #tabbar { display: flex; align-items: stretch; overflow-x: auto; overflow-y: hidden; background: var(--bg); border-bottom: 1px solid var(--line); min-height: 30px; }
+  #tabbar[hidden] { display: none; }
+  .tab { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; white-space: nowrap; cursor: pointer; border-top: 2px solid transparent; border-right: 1px solid var(--line); opacity: .7; }
+  .tab:hover { background: var(--hover); opacity: 1; }
+  .tab.active { background: var(--input); opacity: 1; }
+  .tab.note { font-style: italic; }
+  .tab .close { width: 16px; text-align: center; border-radius: 3px; }
+  .tab .close:hover { background: var(--btnhover); }
+  .groupchip { align-self: center; margin: 0 4px 0 8px; padding: 1px 8px; border-radius: 9px; color: #1e1e1e; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }  /* Flat scrollbars that follow the theme (editor, sidebar, tabs, terminal, preview). */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll); border: 2px solid transparent; background-clip: content-box; border-radius: 6px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scrollhover); background-clip: content-box; }
+  ::-webkit-scrollbar-button { display: none; }
+  #tabbar::-webkit-scrollbar { height: 4px; }
+  #tabbar::-webkit-scrollbar-thumb { border: 0; }  #results mark { background: var(--mark); color: inherit; border-radius: 2px; }
+  .chipclose { margin-left: 6px; padding: 0 3px; border-radius: 3px; opacity: .6; }
+  .chipclose:hover { opacity: 1; background: #0003; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <div id="bar"><button id="open" class="icon" title="Open Folder (Ctrl+O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v11a1 1 0 0 0 1 1h14.5a1 1 0 0 0 .97-.76l1.9-7A1 1 0 0 0 20.4 10H7.2a1 1 0 0 0-.97.74L3.5 19"/></svg></button><button id="theme" class="icon" title="Light / Dark"></button><button id="note" class="icon" title="Note (note.txt)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg></button><button id="help" class="icon" title="Help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></svg></button></div>
+    <input id="search" placeholder="Search files... (Ctrl+P)" spellcheck="false" />
+    <div id="tree"></div>
+    <div id="results" hidden></div>
+  </div>
+  <div id="vsplit"></div>
+  <div id="main">
+    <div id="statusbar"><span id="status">Open a folder to begin (Ctrl+O). Save with Ctrl+S.</span></div>
+    <div id="tabbar" hidden></div>
+    <div id="editor"></div>
+    <div id="preview" hidden></div>
+    <div id="splitter"></div>
+    <div id="termwrap">
+      <div id="termbar"><div id="termtabs"></div><button id="termrestart" title="Restart terminal">↻</button></div>
+      <div id="term"></div>
+    </div>
+  </div>
+</div>
+<div id="ctxmenu" hidden></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

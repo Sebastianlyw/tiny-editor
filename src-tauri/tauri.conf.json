@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tiny Editor",
+  "version": "0.1.0",
+  "identifier": "com.tinyeditor.app",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "node scripts/copy-decoders.mjs && npx vite",
+    "beforeBuildCommand": "node scripts/copy-decoders.mjs && npx vite build"
+  },
+  "app": {
+    "windows": [{ "title": "Tiny Editor", "width": 1100, "height": 720 }],
+    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": [] } }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

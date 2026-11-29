@@ -1,0 +1,141 @@
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, State};
+
+pub struct Session {
+    writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+#[derive(Default)]
+pub struct PtyState {
+    sessions: Mutex<HashMap<u32, Session>>,
+    next_id: Mutex<u32>,
+}
+
+fn which(exe: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
+        .unwrap_or(false)
+}
+
+fn shell(kind: &str) -> Result<(String, Vec<&'static str>), String> {
+    if kind == "bash" {
+        // Git for Windows bash (no WSL distro is required).
+        for p in [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"] {
+            if Path::new(p).is_file() {
+                return Ok((p.into(), vec!["--login", "-i"]));
+            }
+        }
+        return Err(r"Git Bash not found (C:\Program Files\Git\bin\bash.exe)".into());
+    }
+    let default = r"C:\Program Files\PowerShell\7\pwsh.exe";
+    let exe = if Path::new(default).is_file() {
+        default.into()
+    } else if which("pwsh.exe") {
+        "pwsh.exe".into()
+    } else {
+        "powershell.exe".into()
+    };
+    Ok((exe, vec!["-NoLogo"]))
+}
+
+/// Starts a new shell ("pwsh" or "bash") in `cwd`. Returns a session id; output
+/// arrives as `pty-data` events with payload `[id, text]`, and `pty-exit` with `id`.
+#[tauri::command]
+pub fn pty_start(
+    app: AppHandle,
+    state: State<'_, PtyState>,
+    shell_kind: String,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<u32, String> {
+    let pair = native_pty_system()
+        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| e.to_string())?;
+    let (exe, args) = shell(&shell_kind)?;
+    let mut cmd = CommandBuilder::new(exe);
+    cmd.args(args);
+    cmd.env("TERM", "xterm-256color");
+    let dir = cwd
+        .filter(|d| Path::new(d).is_dir())
+        .or_else(|| std::env::var("USERPROFILE").ok());
+    if let Some(d) = dir {
+        cmd.cwd(d);
+    }
+    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+    let id = {
+        let mut n = state.next_id.lock().unwrap();
+        *n += 1;
+        *n
+    };
+
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 16 * 1024];
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    pending.extend_from_slice(&buf[..n]);
+                    // Only emit complete UTF-8; keep a split multi-byte char for next read.
+                    let valid = match std::str::from_utf8(&pending) {
+                        Ok(_) => pending.len(),
+                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                        Err(_) => pending.len(), // genuinely invalid bytes: emit lossy
+                    };
+                    let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+                    pending.drain(..valid);
+                    if !text.is_empty() {
+                        let _ = app.emit("pty-data", (id, text));
+                    }
+                }
+            }
+        }
+        let _ = app.emit("pty-exit", id);
+    });
+
+    state.sessions.lock().unwrap().insert(id, Session { writer, master: pair.master, child });
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn pty_write(state: State<'_, PtyState>, id: u32, data: String) -> Result<(), String> {
+    match state.sessions.lock().unwrap().get_mut(&id) {
+        Some(s) => s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn pty_resize(state: State<'_, PtyState>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    match state.sessions.lock().unwrap().get(&id) {
+        Some(s) => s
+            .master
+            .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Ends a session (kills the shell process).
+#[tauri::command]
+pub fn pty_kill(state: State<'_, PtyState>, id: u32) {
+    state.sessions.lock().unwrap().remove(&id);
+}

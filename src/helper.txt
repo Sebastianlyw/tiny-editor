@@ -1,0 +1,83 @@
+TINY EDITOR - HELP
+==================
+
+This document is read-only.
+
+
+FILE SEARCH  (Ctrl+P)
+---------------------
+
+Type at least 2 characters. Matching ignores case. Paths are relative to the
+opened folder; use "/" or "\" between folders.
+
+Results where every word appears in the file name are listed first, then
+results where the words appear elsewhere in the path. At most 300 results.
+Enter opens the first result, Esc clears the search.
+
+  Syntax            Meaning                                  Example
+  ----------------  ---------------------------------------  -------------------
+  word              path contains "word"                     main
+  word1 word2       path contains all words (AND)            main ts
+  "two words"       phrase, may contain spaces               "read me"
+  -word             exclude paths containing "word"          main -test
+                    (can be used alone: -test lists all other files;
+                     hyphens inside are fine: -a-b excludes "a-b")
+  "-word"           search for text that starts with "-"     "-old"
+  ext:ts            file extension                           ext:md
+  ext:ts,tsx        any of these extensions (OR)             ext:js,ts,tsx
+  *.ts              same as ext:ts                           *.gltf
+  in:folder         a folder in the path contains "folder"   in:src
+  in:a/b            folder path contains "a/b"               in:src/components
+  name:file.ext     exact file name                          name:main.ts
+  ^prefix           file name starts with "prefix"           ^readme
+
+Filters can be combined. All of them must match.
+
+  Examples
+  --------
+  name:main.ts in:editor       main.ts files inside a folder named *editor*
+  name:main.ts -test           main.ts files, but not in paths containing "test"
+  ^test ext:ts,tsx             TypeScript files whose name starts with "test"
+  config *.json -dist          JSON files with "config" in the path, not in dist
+  in:docs ext:md               Markdown files under a "docs" folder
+  "my notes"                   paths containing "my notes" (with the space)
+
+Note: folders listed in .gitignore, and .git / node_modules / target /
+__pycache__ / .venv, are not indexed at all.
+
+
+KEYBOARD SHORTCUTS
+------------------
+
+  Ctrl+O        Open folder
+  Ctrl+S        Save the current file (or the note)
+  Ctrl+P        Search files
+  Ctrl+W        Close the current tab
+  Middle-click  Close a tab
+  Esc           Clear search / close menu
+
+  In the terminal:
+  Ctrl+C        Copy when text is selected, otherwise interrupt
+  Ctrl+V        Paste
+
+
+TABS AND GROUPS
+---------------
+
+Every file opens in its own tab. Tabs are grouped by the file's parent folder.
+Click a group label to collapse or expand it; the editor keeps showing the
+current file. The x on a group label closes all tabs in that group. Clicking a tab highlights the file in the sidebar.
+
+
+RIGHT-CLICK MENU
+----------------
+
+  All files               Reveal in Folder (opens Explorer with the file selected)
+  .md / .svg / .gltf      Preview or Raw (text) view
+
+
+NOTE
+----
+
+The note icon opens one notebook per folder: note.txt in the opened folder.
+It is created the first time you save it.

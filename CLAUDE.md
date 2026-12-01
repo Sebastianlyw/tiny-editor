@@ -40,9 +40,11 @@ In `main.js`, only `structure` and `overflow` re-list tree folders (`loadedDirs`
 
 `read_utf8_limited` (used by `read_text` and `read_note`) checks the 20 MB limit before reading and bounds the read itself. `cargo test` in `src-tauri/` runs the few Rust unit tests (in `main.rs`).
 
-**Terminal**: `pty.rs` keeps a `PtyState` map from id to session using `portable-pty`. `pty_start` resolves the shell. For PowerShell, `find_pwsh` takes the highest major version 7 or later under `<Program Files>\PowerShell\*`, preferring stable over preview. It then tries `pwsh.exe` on PATH, then Windows PowerShell 5.1. For Bash it uses Git Bash from `Program Files`. It returns an id. Output streams back as `pty-data` events with payload `[id, text]`, and exit as `pty-exit` with payload `id`. `terminal.js` (xterm.js and the fit addon) routes these to tabs by id. Dropping a `Session` kills the child process.
+**Terminal**: `pty.rs` keeps a `PtyState` map from id to session using `portable-pty`. `pty_start` resolves the shell. For PowerShell, `find_pwsh` takes the highest major version 7 or later under `<Program Files>\PowerShell\*`, preferring stable over preview. It then tries `pwsh.exe` on PATH, then Windows PowerShell 5.1. For Bash it uses Git Bash from `Program Files`. It returns an id. Output streams back as `pty-data` events with payload `[id, text]`, and exit as `pty-exit` with payload `id`. `terminal.js` (xterm.js and the fit addon) routes these to tabs by id. `createTab(kind, closable)` builds each tab. The first PowerShell and Bash tabs are permanent. Tabs added with the + button (whose menu reuses `#ctxmenu`) can be closed. Dropping a `Session` kills the child process.
 
 Events can arrive before `pty_start` returns, so `terminal.js` holds output for ids it doesn't know yet in `early` and replays it once the id is assigned. This is required: ConPTY's first output is a cursor-position query (`ESC[6n`), and the shell prints nothing until xterm answers it. If that query is dropped, the terminal stays blank.
+
+**Git branch**: `git_branch` in `main.rs` finds `.git` by searching up from the opened folder. A `.git` file (`gitdir:`), as used by worktrees and submodules, is followed. It reads `HEAD` directly, with no git process. `gitbranch.js` polls it every 2 s while the window is visible, because the folder watcher skips `.git`.
 
 **Theming**: CSS variables in `index.html` plus `solarized.js` (light editor and terminal themes). One Dark is the dark theme. Theme choice and sidebar width are persisted in `localStorage`.
 

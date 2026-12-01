@@ -157,6 +157,32 @@ fn read_text(path: String) -> Result<String, String> {
     read_utf8_limited(Path::new(&path))
 }
 
+/// The current git branch of the repository containing `root` (searching up
+/// from it), read straight from HEAD without running git. A detached HEAD is
+/// shown as a short commit hash. `None` when `root` is not inside a repository.
+#[tauri::command]
+fn git_branch(root: String) -> Option<String> {
+    let start = Path::new(&root);
+    let dot_git = start.ancestors().map(|d| d.join(".git")).find(|p| p.exists())?;
+    // Worktrees and submodules have a `.git` file: "gitdir: <path>".
+    let git_dir = if dot_git.is_file() {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let target = text.trim().strip_prefix("gitdir:")?.trim();
+        dot_git.parent()?.join(target)
+    } else {
+        dot_git
+    };
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref:") {
+        Some(r) => {
+            let r = r.trim();
+            Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string())
+        }
+        None => Some(format!("{} (detached)", head.get(..7)?)),
+    }
+}
+
 #[tauri::command]
 fn write_text(path: String, content: String) -> Result<(), String> {
     if !Path::new(&path).is_file() {
@@ -171,7 +197,7 @@ fn main() {
         .manage(pty::PtyState::default())
         .manage(watch::WatchState::default())
         .invoke_handler(tauri::generate_handler![
-            list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text,
+            list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text, git_branch,
             pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill,
             watch::watch_folder
         ])
@@ -206,6 +232,29 @@ mod tests {
         for p in [ok, at_limit, over, bad] {
             let _ = fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn git_branch_reads_head() {
+        let dir = std::env::temp_dir().join(format!("tiny-editor-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("sub/deeper")).unwrap();
+        let root = |p: &str| dir.join(p).to_string_lossy().into_owned();
+
+        fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        assert_eq!(git_branch(root("sub/deeper")).as_deref(), Some("feature/x"));
+
+        fs::write(dir.join(".git/HEAD"), "0123456789abcdef0123456789abcdef01234567\n").unwrap();
+        assert_eq!(git_branch(root("")).as_deref(), Some("0123456 (detached)"));
+
+        // A worktree: `.git` is a file pointing at the real git dir.
+        fs::create_dir_all(dir.join("wt-git")).unwrap();
+        fs::write(dir.join("wt-git/HEAD"), "ref: refs/heads/wt\n").unwrap();
+        fs::write(dir.join("sub/.git"), "gitdir: ../wt-git\n").unwrap();
+        assert_eq!(git_branch(root("sub/deeper")).as_deref(), Some("wt"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

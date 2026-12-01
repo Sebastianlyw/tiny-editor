@@ -12,7 +12,8 @@ A lightweight Windows desktop text editor built with Tauri 2, CodeMirror 6, and 
 - View PDF files in the built-in WebView2 PDF viewer.
 - Follow external changes: files added, removed, or renamed in the opened folder appear in the tree and search, and open tabs without unsaved edits reload.
 - View glTF and GLB models with Draco, KTX2/Basis, and Meshopt support. Drag with the left mouse button to rotate, right-drag to pan, and scroll to zoom.
-- Open PowerShell and Git Bash in the integrated terminal, resize its pane, and restart sessions.
+- Open PowerShell and Git Bash in the integrated terminal, add more terminal tabs with the + button, resize its pane, and restart sessions.
+- See the opened folder's git branch at the bottom of the sidebar.
 - Switch between One Dark and Solarized Light themes. Theme and sidebar width are remembered.
 - Use file context menus to reveal files in Explorer or switch supported previews to raw text.
 
@@ -76,7 +77,8 @@ bin/tiny-editor.exe         Prebuilt Windows executable
 index.html                  Layout and theme CSS
 src/main.js                 File tree, tabs, editor, and UI coordination
 src/search.js               Search parsing and matching
-src/terminal.js             xterm.js terminal interface
+src/terminal.js             xterm.js terminal interface and terminal tabs
+src/gitbranch.js            Git branch display in the sidebar
 src/markdown.js             Markdown rendering and sanitization
 src/imageview.js            Zoomable image preview
 src/gltf.js                 Lazy-loaded three.js model preview

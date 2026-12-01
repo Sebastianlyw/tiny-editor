@@ -31,13 +31,31 @@
   #vsplit:hover, #splitter:hover { background: var(--accent); }
   #splitter { height: 4px; cursor: row-resize; background: var(--line); }
   #termwrap { height: 260px; display: flex; flex-direction: column; background: var(--termbg); }
-  #termbar { display: flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 11px; letter-spacing: .5px; }
-  #termtabs { flex: 1; display: flex; gap: 2px; }
-  #termtabs button { font-size: 11px; opacity: .6; border-bottom: 2px solid transparent; border-radius: 0; }
-  #termtabs button.active { opacity: 1; border-bottom-color: var(--accent); }
+  /* Terminal tab strip: the active tab shares the terminal's background, so it reads as attached to it. */
+  #termbar { display: flex; align-items: stretch; min-height: 30px; padding-right: 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  #termtabs { flex: 1; display: flex; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+  #termtabs::-webkit-scrollbar { height: 3px; }
+  #termtabs::-webkit-scrollbar-thumb { border: 0; }
+  .termtab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; font-size: 12px; white-space: nowrap; cursor: pointer; user-select: none; color: var(--fg); opacity: .7; border-top: 2px solid transparent; border-right: 1px solid var(--line); }
+  .termtab:hover { background: var(--hover); opacity: 1; }
+  .termtab.active { background: var(--termbg); color: var(--activefg); opacity: 1; border-top-color: var(--accent); font-weight: 600; }
+  .termtab > svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .termtab.pwsh > svg { color: #4fa3ff; }
+  .termtab.bash > svg { color: #98c379; }
+  :root.light .termtab.pwsh > svg { color: #268bd2; }
+  :root.light .termtab.bash > svg { color: #859900; }
+  .termtab .close { width: 16px; line-height: 16px; text-align: center; border-radius: 3px; font-weight: normal; opacity: .6; }
+  .termtab .close:hover { background: var(--btnhover); opacity: 1; }
+  .termtab .spacer { width: 4px; }
+  .termicon { align-self: center; width: 26px; height: 24px; padding: 0; margin-left: 2px; display: grid; place-items: center; background: transparent; color: var(--fg); }
+  .termicon:hover { background: var(--hover); color: var(--activefg); }
+  .termicon svg { width: 15px; height: 15px; }
   .termpane { height: 100%; }
   .termpane[hidden] { display: none; }
-  #termbar button { padding: 0 6px; background: transparent; }
+  #gitbar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-top: 1px solid var(--line); font-size: 12px; white-space: nowrap; overflow: hidden; user-select: none; }
+  #gitbar[hidden] { display: none; }
+  #gitbar svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--accent); }
+  #gitbranch { overflow: hidden; text-overflow: ellipsis; }
   #term { flex: 1; min-height: 0; padding-left: 6px; }
   #preview { flex: 1; overflow: auto; padding: 16px 32px; background: var(--input); line-height: 1.6; font-size: 14px; user-select: text; }
   #preview[hidden], #ctxmenu[hidden] { display: none !important; }
@@ -93,6 +111,7 @@
     <input id="search" placeholder="Search files... (Ctrl+P)" spellcheck="false" />
     <div id="tree"></div>
     <div id="results" hidden></div>
+    <div id="gitbar" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10"/><path d="M18 10c0 4-6 3-11.2 7.4"/></svg><span id="gitbranch"></span></div>
   </div>
   <div id="vsplit"></div>
   <div id="main">
@@ -102,7 +121,11 @@
     <div id="preview" hidden></div>
     <div id="splitter"></div>
     <div id="termwrap">
-      <div id="termbar"><div id="termtabs"></div><button id="termrestart" title="Restart terminal">↻</button></div>
+      <div id="termbar">
+        <div id="termtabs"></div>
+        <button id="termrestart" class="termicon" title="Restart this terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
+        <button id="termadd" class="termicon" title="New terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
       <div id="term"></div>
     </div>
   </div>

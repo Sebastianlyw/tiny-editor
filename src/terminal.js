@@ -14,11 +14,18 @@ const host = document.getElementById("term");
 let cwd = null;
 let lightTheme = false;
 
-// One tab per shell; each has its own xterm instance and PTY session.
-const tabs = [
-  { kind: "pwsh", label: "PowerShell" },
-  { kind: "bash", label: "Bash" },
-].map((t) => {
+const SHELLS = { pwsh: "PowerShell", bash: "Bash" };
+const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5"/><path d="M12 18h7"/></svg>';
+const opened = { pwsh: 0, bash: 0 }; // per-shell counter for labels: "Bash", "Bash 2", ...
+
+// Each tab has its own xterm instance and PTY session. The first PowerShell and
+// Bash tabs are permanent; tabs added with "+" can be closed.
+const tabs = [];
+let active = null;
+
+function createTab(kind, closable) {
+  const n = ++opened[kind];
+  const label = SHELLS[kind] + (n > 1 ? " " + n : "");
   const el = document.createElement("div");
   el.className = "termpane";
   el.hidden = true;
@@ -28,12 +35,12 @@ const tabs = [
     fontSize: 13,
     cursorBlink: true,
     scrollback: 5000,
-    theme: darkTerm,
+    theme: lightTheme ? solarizedLightTerm : darkTerm,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
-  const tab = { ...t, el, term, fit, id: 0, started: false, button: null };
+  const tab = { kind, label, closable, el, term, fit, id: 0, started: false, header: null };
 
   term.onData((data) => tab.id && invoke("pty_write", { id: tab.id, data }));
   // Ctrl+C copies when text is selected, otherwise goes to the shell; Ctrl+V pastes.
@@ -50,14 +57,43 @@ const tabs = [
     return true;
   });
 
-  const b = document.createElement("button");
-  b.textContent = t.label;
-  b.onclick = () => activate(tab);
-  tabsEl.appendChild(b);
-  tab.button = b;
+  const header = document.createElement("div");
+  header.className = "termtab " + kind;
+  header.title = label;
+  header.innerHTML = ICON;
+  const name = document.createElement("span");
+  name.textContent = label;
+  header.appendChild(name);
+  if (closable) {
+    const x = document.createElement("span");
+    x.className = "close";
+    x.textContent = "×";
+    x.title = "Close terminal";
+    x.onclick = (e) => { e.stopPropagation(); closeTab(tab); };
+    header.appendChild(x);
+    header.onauxclick = (e) => e.button === 1 && closeTab(tab);
+  } else {
+    header.appendChild(Object.assign(document.createElement("span"), { className: "spacer" }));
+  }
+  header.onclick = () => activate(tab);
+  tabsEl.appendChild(header); // new tabs go to the right of the existing ones
+  tab.header = header;
+  tabs.push(tab);
   return tab;
-});
-let active = tabs[0];
+}
+
+function closeTab(tab) {
+  if (!tab.closable) return;
+  if (tab.id) kill(tab.id);
+  tab.id = 0;
+  tab.token = (tab.token ?? 0) + 1; // a start() still in flight kills its session
+  const i = tabs.indexOf(tab);
+  tabs.splice(i, 1);
+  tab.term.dispose();
+  tab.el.remove();
+  tab.header.remove();
+  if (tab === active) activate(tabs[Math.max(0, i - 1)]);
+}
 
 // A shell's first output can arrive before pty_start has returned its id. That
 // includes ConPTY's cursor-position query (ESC[6n): the shell prints nothing
@@ -109,10 +145,11 @@ function activate(tab) {
   active = tab;
   for (const t of tabs) {
     t.el.hidden = t !== tab;
-    t.button.classList.toggle("active", t === tab);
+    t.header.classList.toggle("active", t === tab);
   }
   if (!tab.started) start(tab);
   else doFit(tab);
+  tab.header.scrollIntoView({ block: "nearest", inline: "nearest" });
   tab.term.focus();
 }
 
@@ -129,6 +166,25 @@ export function setTerminalTheme(light) {
 
 document.getElementById("termrestart").onclick = () => start(active);
 
+// "+" opens a small menu (the app's shared context menu) to pick the shell.
+const menu = document.getElementById("ctxmenu");
+document.getElementById("termadd").onclick = (e) => {
+  e.stopPropagation(); // the window click handler would close the menu at once
+  menu.replaceChildren();
+  for (const [kind, label] of Object.entries(SHELLS)) {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.textContent = "New " + label;
+    item.onclick = () => { menu.hidden = true; activate(createTab(kind, true)); };
+    menu.appendChild(item);
+  }
+  menu.hidden = false;
+  // Open upwards from the button, right-aligned (the terminal sits at the bottom).
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.left = Math.max(4, r.right - menu.offsetWidth) + "px";
+  menu.style.top = Math.max(4, r.top - menu.offsetHeight - 4) + "px";
+};
+
 // Drag the splitter to resize.
 splitter.addEventListener("pointerdown", (e) => {
   splitter.setPointerCapture(e.pointerId);
@@ -142,6 +198,8 @@ splitter.addEventListener("pointerdown", (e) => {
   splitter.addEventListener("pointerup", up);
 });
 
-activate(tabs[0]);
+const pwsh = createTab("pwsh", false);
+const bash = createTab("bash", false);
+activate(pwsh);
 // Bash startup is slow (~4s with typical profile scripts); warm it up in the background.
-start(tabs[1]);
+start(bash);

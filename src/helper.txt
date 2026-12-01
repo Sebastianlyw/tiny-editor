@@ -61,6 +61,23 @@ KEYBOARD SHORTCUTS
   Ctrl+V        Paste
 
 
+TERMINAL
+--------
+
+The terminal has a PowerShell tab and a Bash tab. The + button at the right
+of the terminal bar opens another PowerShell or Bash terminal in a new tab.
+Added tabs can be closed with their x or a middle-click. The circular arrow
+restarts the current terminal. Opening a folder restarts the terminals in it.
+
+
+GIT BRANCH
+----------
+
+When the opened folder is inside a git repository, the current branch is
+shown at the bottom of the sidebar. It updates after a checkout, including
+one made in the terminal.
+
+
 TABS AND GROUPS
 ---------------
 

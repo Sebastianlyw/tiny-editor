@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import { showImage } from "./imageview.js";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { startTerminal, setTerminalTheme } from "./terminal.js";
+import { watchBranch } from "./gitbranch.js";
 import { solarizedLight } from "./solarized.js";
 import { renderMarkdown } from "./markdown.js";
 import { parseQuery, isEmptyQuery, matchPath, highlightRanges } from "./search.js";
@@ -325,6 +326,7 @@ async function openFolder() {
   index = []; indexLower = []; indexRoot = null;
   buildIndex();
   startTerminal(dir);
+  watchBranch(dir);
   searchBox.value = ""; showResults(false);
   await renderDir(dir, tree, 0);
   setStatus();

@@ -1,9 +1,11 @@
+use notify::event::{EventKind, ModifyKind};
 use notify::{recommended_watcher, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
@@ -11,16 +13,23 @@ use tauri::{AppHandle, Emitter, State};
 #[derive(Default)]
 pub struct WatchState(Mutex<Option<RecommendedWatcher>>);
 
-/// A batch of changed paths. `overflow` means too many changed to list
-/// (e.g. a git checkout), so the UI should refresh everything it shows.
+/// A batch of changes. `structure` holds paths that were created, removed or
+/// renamed (the tree and search index need them). `content` holds paths whose
+/// contents changed (only open tabs care). `overflow` means changes were lost
+/// or too many to list (a git checkout, an OS buffer overflow), so the UI
+/// should refresh everything it shows.
 #[derive(Serialize, Clone)]
 struct FsChange {
     root: String,
-    paths: Vec<String>,
+    structure: Vec<String>,
+    content: Vec<String>,
     overflow: bool,
 }
 
+/// Most paths kept per batch, and most events queued between the OS callback
+/// and the batching thread. Beyond either, the batch turns into `overflow`.
 const MAX_PATHS: usize = 2000;
+const QUEUE: usize = 4096;
 
 /// Paths inside skipped folders (.git, node_modules, ...) are not shown in the UI.
 fn skipped(base: &Path, p: &Path) -> bool {
@@ -34,32 +43,58 @@ fn skipped(base: &Path, p: &Path) -> bool {
 pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) -> Result<(), String> {
     let mut slot = state.0.lock().unwrap();
     *slot = None; // drops the old watcher; its batching thread ends when the channel closes
-    let (tx, rx) = mpsc::channel::<Event>();
+    let base = PathBuf::from(&root);
+
+    // The OS callback filters first and never blocks: when the queue is full it
+    // only raises `lost`, and the next batch becomes a full refresh.
+    let (tx, rx) = mpsc::sync_channel::<Event>(QUEUE);
+    let lost = Arc::new(AtomicBool::new(false));
+    let lost_cb = lost.clone();
+    let base_cb = base.clone();
     let mut watcher = recommended_watcher(move |res: notify::Result<Event>| {
-        if let Ok(e) = res {
-            if !e.kind.is_access() {
-                let _ = tx.send(e);
+        // Watcher errors and OS buffer overflows (Rescan) mean changes were missed:
+        // wake the batching thread with an empty event so it sends a full refresh.
+        let mut e = match res {
+            Ok(e) => e,
+            Err(_) => {
+                lost_cb.store(true, Ordering::Relaxed);
+                Event::new(EventKind::Other)
             }
+        };
+        if e.need_rescan() {
+            lost_cb.store(true, Ordering::Relaxed);
+        }
+        if e.kind.is_access() {
+            return;
+        }
+        e.paths.retain(|p| !skipped(&base_cb, p));
+        if e.paths.is_empty() && !lost_cb.load(Ordering::Relaxed) {
+            return;
+        }
+        match tx.try_send(e) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => lost_cb.store(true, Ordering::Relaxed),
+            Err(TrySendError::Disconnected(_)) => {}
         }
     })
     .map_err(|e| e.to_string())?;
-    watcher.watch(Path::new(&root), RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    watcher.watch(&base, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
 
-    let base = PathBuf::from(&root);
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
-            let mut paths = HashSet::new();
+            // path -> true if it was created, removed or renamed (not just written)
+            let mut paths: HashMap<String, bool> = HashMap::new();
             let mut overflow = false;
             let mut add = |e: Event| {
+                // A plain content write is Modify(Any/Data/Metadata); everything
+                // else (create, remove, rename, unknown) may change listings.
+                let structural = !matches!(e.kind, EventKind::Modify(k) if !matches!(k, ModifyKind::Name(_)));
                 for p in e.paths {
-                    if skipped(&base, &p) {
-                        continue;
-                    }
                     if paths.len() >= MAX_PATHS {
                         overflow = true;
-                    } else {
-                        paths.insert(p.to_string_lossy().into_owned());
+                        break;
                     }
+                    *paths.entry(p.to_string_lossy().into_owned()).or_default() |= structural;
                 }
             };
             add(first);
@@ -70,10 +105,18 @@ pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) 
                     Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            if !paths.is_empty() || overflow {
-                let paths = paths.into_iter().collect();
-                let _ = app.emit("fs-change", FsChange { root: base.to_string_lossy().into_owned(), paths, overflow });
+            overflow |= lost.swap(false, Ordering::Relaxed);
+            if paths.is_empty() && !overflow {
+                continue;
             }
+            let (structure, content): (Vec<_>, Vec<_>) = paths.into_iter().partition(|(_, s)| *s);
+            let change = FsChange {
+                root: base.to_string_lossy().into_owned(),
+                structure: structure.into_iter().map(|(p, _)| p).collect(),
+                content: content.into_iter().map(|(p, _)| p).collect(),
+                overflow,
+            };
+            let _ = app.emit("fs-change", change);
         }
     });
     *slot = Some(watcher);

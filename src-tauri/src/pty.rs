@@ -1,7 +1,7 @@
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
@@ -23,10 +23,38 @@ pub struct PtyState {
     next_id: Mutex<u32>,
 }
 
-fn which(exe: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
-        .unwrap_or(false)
+fn which(exe: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
+}
+
+/// The newest installed PowerShell 7+ (pwsh.exe), falling back to Windows PowerShell 5.1.
+/// Installers put pwsh in `<Program Files>\PowerShell\<major>[-preview]\`. The highest
+/// major version wins, and a stable release beats a preview of the same major version.
+fn find_pwsh() -> String {
+    let mut best: Option<((u32, bool), PathBuf)> = None;
+    for var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
+        let Some(pf) = std::env::var_os(var) else { continue };
+        let Ok(dirs) = std::fs::read_dir(Path::new(&pf).join("PowerShell")) else { continue };
+        for d in dirs.flatten() {
+            let name = d.file_name().to_string_lossy().into_owned();
+            let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let Ok(major) = digits.parse::<u32>() else { continue };
+            let exe = d.path().join("pwsh.exe");
+            let key = (major, !name.contains('-'));
+            if major >= 7 && exe.is_file() && best.as_ref().map_or(true, |(k, _)| key > *k) {
+                best = Some((key, exe));
+            }
+        }
+    }
+    if let Some((_, exe)) = best {
+        return exe.to_string_lossy().into_owned();
+    }
+    // Other installs (Microsoft Store, winget portable, scoop) are found on PATH.
+    if let Some(exe) = which("pwsh.exe") {
+        return exe.to_string_lossy().into_owned();
+    }
+    "powershell.exe".into()
 }
 
 fn shell(kind: &str) -> Result<(String, Vec<&'static str>), String> {
@@ -39,15 +67,7 @@ fn shell(kind: &str) -> Result<(String, Vec<&'static str>), String> {
         }
         return Err(r"Git Bash not found (C:\Program Files\Git\bin\bash.exe)".into());
     }
-    let default = r"C:\Program Files\PowerShell\7\pwsh.exe";
-    let exe = if Path::new(default).is_file() {
-        default.into()
-    } else if which("pwsh.exe") {
-        "pwsh.exe".into()
-    } else {
-        "powershell.exe".into()
-    };
-    Ok((exe, vec!["-NoLogo"]))
+    Ok((find_pwsh(), vec!["-NoLogo"]))
 }
 
 /// Starts a new shell ("pwsh" or "bash") in `cwd`. Returns a session id; output

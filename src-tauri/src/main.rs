@@ -30,7 +30,8 @@ fn list_dir(path: String) -> Result<Vec<Entry>, String> {
             Some(Entry { path: e.path().to_string_lossy().into_owned(), name, is_dir })
         })
         .collect();
-    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    // Folders first, then case-insensitive by name (lower-cased once per entry).
+    out.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
     Ok(out)
 }
 
@@ -38,12 +39,19 @@ fn list_dir(path: String) -> Result<Vec<Entry>, String> {
 /// can filter instantly per keystroke. Parallel walk; honours .gitignore.
 #[tauri::command]
 async fn index_files(root: String) -> Result<Vec<String>, String> {
+    // The walk blocks, so keep it off the async runtime's worker threads.
+    tauri::async_runtime::spawn_blocking(move || walk_files(&root))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn walk_files(root: &str) -> Vec<String> {
     use ignore::{WalkBuilder, WalkState};
     use std::sync::{Arc, Mutex};
     const LIMIT: usize = 200_000;
     let out = Arc::new(Mutex::new(Vec::<String>::new()));
-    let base = std::path::PathBuf::from(&root);
-    WalkBuilder::new(&root)
+    let base = std::path::PathBuf::from(root);
+    WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
         .filter_entry(|e| !SKIP.contains(&e.file_name().to_string_lossy().as_ref()))
@@ -54,19 +62,22 @@ async fn index_files(root: String) -> Result<Vec<String>, String> {
             Box::new(move |res| {
                 let Ok(e) = res else { return WalkState::Continue };
                 if e.file_type().is_some_and(|t| t.is_file()) {
+                    // Build the string before taking the lock; only the push is shared.
                     let rel = e.path().strip_prefix(&base).unwrap_or(e.path());
+                    let rel = rel.to_string_lossy().replace('\\', "/");
                     let mut v = out.lock().unwrap();
                     if v.len() >= LIMIT {
                         return WalkState::Quit;
                     }
-                    v.push(rel.to_string_lossy().replace('\\', "/"));
+                    v.push(rel);
                 }
                 WalkState::Continue
             })
         });
     let mut v = Arc::try_unwrap(out).unwrap().into_inner().unwrap();
-    v.sort_unstable_by_key(|s| s.to_lowercase());
-    Ok(v)
+    // Lower-case each path once instead of on every comparison.
+    v.sort_by_cached_key(|s| s.to_lowercase());
+    v
 }
 
 /// Lets the webview load files (images) from the opened folder via the asset protocol.
@@ -111,7 +122,7 @@ fn read_note(root: String) -> Result<String, String> {
     if !p.exists() {
         return Ok(String::new());
     }
-    fs::read_to_string(&p).map_err(|e| e.to_string())
+    read_utf8_limited(&p)
 }
 
 /// Creates note.txt on first save.
@@ -120,13 +131,30 @@ fn save_note(root: String, content: String) -> Result<(), String> {
     fs::write(note_path(&root)?, content).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn read_text(path: String) -> Result<String, String> {
-    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err("File too large (>20MB)".into());
+const MAX_TEXT: u64 = 20 * 1024 * 1024;
+
+/// Reads a UTF-8 file of at most MAX_TEXT bytes. The size is checked before
+/// reading, and the read itself is bounded, so a huge file (or one that grows
+/// while being read) never gets loaded into memory.
+fn read_utf8_limited(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let too_large = || "File too large (>20MB)".to_string();
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if len > MAX_TEXT {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_TEXT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_TEXT {
+        return Err(too_large());
     }
     String::from_utf8(bytes).map_err(|_| "Not a UTF-8 text file".into())
+}
+
+#[tauri::command]
+fn read_text(path: String) -> Result<String, String> {
+    read_utf8_limited(Path::new(&path))
 }
 
 #[tauri::command]
@@ -149,4 +177,47 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("tiny-editor-test-{}-{name}", std::process::id()));
+        fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn read_utf8_limited_checks_size_and_encoding() {
+        let ok = temp_file("ok.txt", "héllo\r\n".as_bytes());
+        assert_eq!(read_utf8_limited(&ok).unwrap(), "héllo\r\n");
+
+        let at_limit = temp_file("limit.txt", &vec![b'a'; MAX_TEXT as usize]);
+        assert_eq!(read_utf8_limited(&at_limit).unwrap().len(), MAX_TEXT as usize);
+
+        let over = temp_file("over.txt", &vec![b'a'; MAX_TEXT as usize + 1]);
+        assert!(read_utf8_limited(&over).unwrap_err().contains("too large"));
+
+        let bad = temp_file("bad.txt", &[0xff, 0xfe, 0x00]);
+        assert!(read_utf8_limited(&bad).unwrap_err().contains("UTF-8"));
+
+        for p in [ok, at_limit, over, bad] {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn walk_files_sorts_case_insensitively_and_skips() {
+        let dir = std::env::temp_dir().join(format!("tiny-editor-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Sub")).unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        for f in ["b.txt", "A.txt", "Sub/c.txt", "node_modules/x.js"] {
+            fs::write(dir.join(f), "").unwrap();
+        }
+        assert_eq!(walk_files(&dir.to_string_lossy()), ["A.txt", "b.txt", "Sub/c.txt"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

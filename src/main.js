@@ -35,14 +35,22 @@ let rootDir = null;
 const searchBox = $("search"), results = $("results");
 let searchTimer = 0;
 // File index: built once per folder in Rust, filtered here per keystroke.
-let index = [], indexLower = [], indexRoot = null, indexAt = 0, indexing = null;
+// While the folder watcher works, the index is rebuilt only after files are
+// added, removed or renamed (indexStale). Without a watcher it falls back to
+// rescanning when search is focused and the index is older than 5 s.
+let index = [], indexLower = [], indexRoot = null, indexAt = 0;
+let indexing = null, indexingRoot = null, indexStale = false, watching = false;
 
 function showResults(on) { results.hidden = !on; tree.hidden = on; }
 
+// One scan per folder at a time. Changes that arrive during a scan set
+// indexStale again, and the scan is repeated when it finishes.
 function buildIndex() {
   const root = rootDir;
   if (!root) return Promise.resolve();
-  indexing = invoke("index_files", { root })
+  if (indexing && indexingRoot === root) return indexing;
+  indexStale = false;
+  const job = invoke("index_files", { root })
     .then((list) => {
       if (root !== rootDir) return;
       index = list; indexLower = list.map((s) => s.toLowerCase());
@@ -50,12 +58,25 @@ function buildIndex() {
       if (searchBox.value.trim()) runSearch();
     })
     .catch((e) => (status.textContent = "Index failed: " + e))
-    .finally(() => (indexing = null));
-  return indexing;
+    .finally(() => {
+      if (indexing !== job) return; // a scan of another folder replaced this one
+      indexing = indexingRoot = null;
+      if (indexStale && root === rootDir && searchBox.value.trim()) buildIndex();
+    });
+  indexing = job; indexingRoot = root;
+  return job;
 }
-// Refresh a stale index when the user comes back to search (files may have changed).
+
+// Called for added / removed / renamed files: rescan now if results are
+// showing, otherwise when search is next focused.
+function markIndexStale() {
+  indexStale = true;
+  if (!indexing && searchBox.value.trim()) buildIndex();
+}
+
 searchBox.addEventListener("focus", () => {
-  if (rootDir && !indexing && Date.now() - indexAt > 5000) buildIndex();
+  if (!rootDir || indexing) return;
+  if (indexStale || (!watching && Date.now() - indexAt > 5000)) buildIndex();
 });
 
 
@@ -296,7 +317,10 @@ async function openFolder() {
   document.title = "Tiny Editor - " + dir;
   rootDir = dir;
   await invoke("allow_folder", { path: dir });
-  invoke("watch_folder", { root: dir }).catch((e) => (status.textContent = "Cannot watch folder for changes: " + e));
+  watching = false;
+  invoke("watch_folder", { root: dir })
+    .then(() => (watching = rootDir === dir))
+    .catch((e) => (status.textContent = "Cannot watch folder for changes: " + e));
   loadedDirs.clear();
   index = []; indexLower = []; indexRoot = null;
   buildIndex();
@@ -372,28 +396,57 @@ function forgetDirs(path) {
 // ---------------------------------------------------------------- external changes
 // The backend watches the opened folder and sends batches of changed paths.
 // The tree, the search index and unmodified open tabs follow the disk.
-listen("fs-change", ({ payload: { root, paths, overflow } }) => {
-  if (!rootDir || !samePath(root.replace(/[\\/]$/, ""), rootDir.replace(/[\\/]$/, ""))) return;
-  // Re-list the folders that contain changed paths (only those shown in the tree).
-  const dirs = new Set();
-  if (overflow) for (const k of loadedDirs.keys()) dirs.add(k);
-  for (const p of paths) dirs.add(dirKey(parentDir(p)));
-  for (const k of dirs) {
-    const d = loadedDirs.get(k);
-    if (d) renderDir(d.path, d.container, d.depth);
+// `structure`: paths created, removed or renamed. `content`: paths whose contents
+// were written. `overflow`: changes were missed, so refresh everything shown.
+listen("fs-change", ({ payload: { root, structure, content, overflow } }) => {
+  if (!rootDir || dirKey(root) !== dirKey(rootDir)) return;
+  if (structure.length || overflow) {
+    // Re-list the folders that contain added / removed / renamed paths (only
+    // those shown in the tree). Plain content writes leave listings alone.
+    const dirs = new Set();
+    if (overflow) for (const k of loadedDirs.keys()) dirs.add(k);
+    for (const p of structure) dirs.add(dirKey(parentDir(p)));
+    for (const k of dirs) {
+      const d = loadedDirs.get(k);
+      if (d) renderDir(d.path, d.container, d.depth);
+    }
+    markIndexStale();
   }
-  // Rebuild the index now if search results are showing, otherwise on next focus.
-  indexAt = 0;
-  if (searchBox.value.trim() && !indexing) buildIndex();
-  const changed = new Set(paths.map((p) => p.toLowerCase()));
+  const changed = new Set([...structure, ...content].map((p) => p.toLowerCase()));
   for (const t of tabs)
     if (t.kind !== "help" && (overflow || changed.has(t.path.toLowerCase()))) reloadTab(t);
 });
 
 let previewVersion = 0; // cache-buster for previews that load straight from disk
 
-// Brings a tab up to date with the file on disk. Tabs with unsaved edits are left alone.
+// Brings a tab up to date with the file on disk. Requests for a tab that is
+// already reloading are merged into one more pass after the current one.
 async function reloadTab(t) {
+  if (t.reloading) { t.reloadAgain = true; return; }
+  t.reloading = true;
+  try {
+    do {
+      t.reloadAgain = false;
+      await reloadOnce(t);
+    } while (t.reloadAgain && tabs.includes(t));
+  } finally {
+    t.reloading = false;
+  }
+}
+
+// The smallest single change that turns `a` into `b` (common prefix and suffix
+// kept), so undo history stores only what changed, e.g. the appended lines of a log.
+function minimalChange(a, b) {
+  const n = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < n && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+  let end = 0;
+  while (end < n - start && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end++;
+  return { from: start, to: a.length - end, insert: b.slice(start, b.length - end) };
+}
+
+// Tabs with unsaved edits are left alone.
+async function reloadOnce(t) {
   if (t.binary) {
     if (t === active && t.mode === "preview") { previewVersion++; setMode("preview"); }
     return;
@@ -410,8 +463,10 @@ async function reloadTab(t) {
   } catch { return; } // deleted or unreadable: keep what the tab shows
   if (!tabs.includes(t) || t.dirty) return;
   const state = t === active ? view.state : t.state;
-  if (state.doc.toString() === text) return;
-  const tr = state.update({ changes: { from: 0, to: state.doc.length, insert: text } });
+  const current = state.doc.toString();
+  text = text.replace(/\r\n?/g, "\n"); // the editor stores line breaks as \n
+  if (current === text) return;
+  const tr = state.update({ changes: minimalChange(current, text) });
   if (t === active) {
     view.dispatch(tr);
     t.dirty = false; // the update listener marked it dirty

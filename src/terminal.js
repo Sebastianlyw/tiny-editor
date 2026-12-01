@@ -59,10 +59,25 @@ const tabs = [
 });
 let active = tabs[0];
 
-listen("pty-data", ({ payload: [id, text] }) => tabs.find((t) => t.id === id)?.term.write(text));
-listen("pty-exit", ({ payload: id }) => {
-  tabs.find((t) => t.id === id)?.term.write("\r\n\x1b[90m[Process exited. Click ↻ to restart]\x1b[0m\r\n");
-});
+// A shell's first output can arrive before pty_start has returned its id. That
+// includes ConPTY's cursor-position query (ESC[6n): the shell prints nothing
+// until xterm answers it, so early output is held here and replayed once the
+// id is known (see start()).
+const early = new Map(); // id -> [text | null (= exited)]
+const dead = new Set(); // sessions we killed; their late output is dropped
+const EXITED = "\r\n\x1b[90m[Process exited. Click ↻ to restart]\x1b[0m\r\n";
+function deliver(id, text) {
+  const tab = tabs.find((t) => t.id === id);
+  if (tab) tab.term.write(text ?? EXITED);
+  else if (!dead.has(id)) early.set(id, [...(early.get(id) ?? []), text]);
+}
+function kill(id) {
+  dead.add(id);
+  early.delete(id);
+  invoke("pty_kill", { id });
+}
+listen("pty-data", ({ payload: [id, text] }) => deliver(id, text));
+listen("pty-exit", ({ payload: id }) => deliver(id, null));
 
 function doFit(tab = active) {
   if (tab.el.hidden) return;
@@ -72,15 +87,21 @@ function doFit(tab = active) {
 new ResizeObserver(() => doFit()).observe(host);
 
 async function start(tab) {
-  if (tab.id) invoke("pty_kill", { id: tab.id });
+  if (tab.id) kill(tab.id);
   tab.id = 0;
+  const token = (tab.token = (tab.token ?? 0) + 1);
   tab.started = true;
   tab.term.reset();
   doFit(tab);
   try {
-    tab.id = await invoke("pty_start", { shellKind: tab.kind, cwd, cols: tab.term.cols, rows: tab.term.rows });
+    const id = await invoke("pty_start", { shellKind: tab.kind, cwd, cols: tab.term.cols, rows: tab.term.rows });
+    if (token !== tab.token) return kill(id); // restarted while this one was starting
+    const held = early.get(id) ?? [];
+    early.delete(id);
+    tab.id = id;
+    for (const text of held) tab.term.write(text ?? EXITED);
   } catch (e) {
-    tab.term.write("\x1b[31mFailed to start terminal: " + e + "\x1b[0m\r\n");
+    if (token === tab.token) tab.term.write("\x1b[31mFailed to start terminal: " + e + "\x1b[0m\r\n");
   }
 }
 

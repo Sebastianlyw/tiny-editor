@@ -34,6 +34,8 @@ export function showImage(container, src, onError) {
   container.append(scroller, bar);
 
   let scale = 1, fitted = true;
+  // SVG previews come as blob: URLs; free them once loaded, failed or closed.
+  const release = () => src.startsWith("blob:") && URL.revokeObjectURL(src);
   // SVGs without width/height report 0; object-fit: contain keeps their aspect ratio.
   const natW = () => img.naturalWidth || 512;
   const natH = () => img.naturalHeight || 512;
@@ -73,11 +75,11 @@ export function showImage(container, src, onError) {
   }
 
   img.onload = () => {
-    if (src.startsWith("blob:")) URL.revokeObjectURL(src);
+    release();
     size.textContent = img.naturalWidth ? `${img.naturalWidth} × ${img.naturalHeight}` : "";
     fit();
   };
-  img.onerror = () => onError?.();
+  img.onerror = () => { release(); onError?.(); };
 
   scroller.addEventListener("wheel", (e) => {
     e.preventDefault();
@@ -129,6 +131,7 @@ export function showImage(container, src, onError) {
   ro.observe(scroller);
 
   return () => {
+    release();
     window.removeEventListener("keydown", onKey);
     ro.disconnect();
   };

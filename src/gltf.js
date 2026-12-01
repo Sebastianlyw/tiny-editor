@@ -70,12 +70,27 @@ export function showModel(container, path, onError) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   };
-  const ro = new ResizeObserver(resize);
+  // Render on demand: a static model draws only while the camera moves (including
+  // the damping that follows a drag). An animated model draws every frame.
+  const requestRender = () => {
+    if (!raf && !disposed) raf = requestAnimationFrame(frame);
+  };
+  function frame() {
+    raf = 0;
+    mixer?.update(clock.getDelta());
+    const moving = controls.update(); // true while damping is still moving the camera
+    renderer.render(scene, camera);
+    if (mixer || moving) requestRender();
+  }
+  controls.addEventListener("change", requestRender);
+
+  const ro = new ResizeObserver(() => { resize(); requestRender(); });
   ro.observe(container);
   resize();
 
   const resourceDir = path.replace(/[\\/][^\\/]*$/, "") + "\\";
-  fetch(convertFileSrc(path))
+  const abort = new AbortController();
+  fetch(convertFileSrc(path), { signal: abort.signal })
     .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
     .then((buf) => loader.parseAsync(buf, resourceDir))
     .then((gltf) => {
@@ -95,20 +110,16 @@ export function showModel(container, path, onError) {
       if (gltf.animations.length) {
         mixer = new THREE.AnimationMixer(model);
         mixer.clipAction(gltf.animations[0]).play();
+        clock.getDelta(); // don't jump by the loading time
       }
+      requestRender();
     })
     .catch((e) => !disposed && onError?.(String(e?.message ?? e)));
-
-  const tick = () => {
-    raf = requestAnimationFrame(tick);
-    mixer?.update(clock.getDelta());
-    controls.update();
-    renderer.render(scene, camera);
-  };
-  tick();
+  requestRender();
 
   return function dispose() {
     disposed = true;
+    abort.abort();
     cancelAnimationFrame(raf);
     ro.disconnect();
     controls.dispose();

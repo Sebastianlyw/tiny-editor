@@ -14,7 +14,7 @@ Windows only (WebView2, stable Rust MSVC toolchain, VS Build Tools with C++). No
 - Update the shipped binary after a verified build: `Copy-Item src-tauri\target\release\tiny-editor.exe bin\tiny-editor.exe -Force`.
 - Rust-only check: `cargo check` from `src-tauri/`.
 
-There is no test suite, linter, or formatter. `npm test` is a placeholder that fails. Verify changes manually in `npm run dev`. For editor changes: open a folder, search for a file, edit it, save it, then reopen it. For preview or terminal changes, exercise the affected format or shell.
+There is no JavaScript test suite, linter, or formatter. `npm test` is a placeholder that fails. A few Rust unit tests run with `cargo test` from `src-tauri/`; run a single one with `cargo test read_utf8`. Verify changes manually in `npm run dev`. For editor changes: open a folder, search for a file, edit it, save it, then reopen it. For preview or terminal changes, exercise the affected format or shell.
 
 ## Architecture
 
@@ -32,9 +32,17 @@ Plain JS (no framework) in `src/`, bundled by Vite into `dist/`. Rust backend in
 
 **Previews**: `markdown.js` renders with `marked` and sanitizes with DOMPurify, rewriting local image paths to asset URLs. `imageview.js` handles zoom and pan for bitmap and SVG images. PDFs open in an `<iframe>` using WebView2's built-in viewer, so nothing extra is bundled. Previews loaded from disk add a `?v=` cache-buster, which the asset protocol ignores, so they can reload after a change. `gltf.js` is loaded with `import()` only when a model is opened. It uses Draco and KTX2 decoders from `public/decoders/`. `scripts/copy-decoders.mjs` copies them there from `node_modules/three` on every dev or build run; the directory is gitignored.
 
-**External changes** (`watch.rs`): `watch_folder` keeps one recursive `notify` watcher for the opened folder, replacing any earlier one. It drops paths inside `SKIP` folders and batches events until there are 250 ms without changes, or 1 s at most. Each batch is sent as one `fs-change` event with payload `{ root, paths, overflow }`. In `main.js`, `loadedDirs` records which folders are shown in the tree. A change re-lists the parent folder of each changed path. `renderDir` keeps existing items, so expanded subfolders stay open. The event also marks the search index stale and reloads open tabs that have no unsaved edits. A reload that leaves the text unchanged does nothing, so the app's own saves are harmless.
+**External changes** (`watch.rs`): `watch_folder` keeps one recursive `notify` watcher for the opened folder, replacing any earlier one. The OS callback drops paths inside `SKIP` folders and never blocks. It pushes into a bounded queue, and when that queue is full, or the OS reports a rescan, it sets `overflow` instead. Events are batched until there are 250 ms without changes, or 1 s at most. Each batch is sent as one `fs-change` event with payload `{ root, structure, content, overflow }`:
+- `structure` holds paths that were created, removed or renamed.
+- `content` holds paths that were only written.
 
-**Terminal**: `pty.rs` keeps a `PtyState` map from id to session using `portable-pty`. `pty_start` resolves the shell: PowerShell 7, then `pwsh` on PATH, then Windows PowerShell; or Git Bash from `Program Files`. It returns an id. Output streams back as `pty-data` events with payload `[id, text]`, and exit as `pty-exit` with payload `id`. `terminal.js` (xterm.js and the fit addon) routes these to tabs by id. Dropping a `Session` kills the child process.
+In `main.js`, only `structure` and `overflow` re-list tree folders (`loadedDirs` records the ones shown) and mark the search index stale. `renderDir` keeps existing items, so expanded subfolders stay open. While the watcher works there is no time-based rescan. `buildIndex` runs one scan at a time and repeats it if the index went stale during the scan. Both kinds of path reload open tabs that have no unsaved edits. `reloadTab` merges overlapping requests and applies only the changed range (`minimalChange`), so undo history stays small. A reload that leaves the text unchanged does nothing, so the app's own saves are harmless.
+
+`read_utf8_limited` (used by `read_text` and `read_note`) checks the 20 MB limit before reading and bounds the read itself. `cargo test` in `src-tauri/` runs the few Rust unit tests (in `main.rs`).
+
+**Terminal**: `pty.rs` keeps a `PtyState` map from id to session using `portable-pty`. `pty_start` resolves the shell. For PowerShell, `find_pwsh` takes the highest major version 7 or later under `<Program Files>\PowerShell\*`, preferring stable over preview. It then tries `pwsh.exe` on PATH, then Windows PowerShell 5.1. For Bash it uses Git Bash from `Program Files`. It returns an id. Output streams back as `pty-data` events with payload `[id, text]`, and exit as `pty-exit` with payload `id`. `terminal.js` (xterm.js and the fit addon) routes these to tabs by id. Dropping a `Session` kills the child process.
+
+Events can arrive before `pty_start` returns, so `terminal.js` holds output for ids it doesn't know yet in `early` and replays it once the id is assigned. This is required: ConPTY's first output is a cursor-position query (`ESC[6n`), and the shell prints nothing until xterm answers it. If that query is dropped, the terminal stays blank.
 
 **Theming**: CSS variables in `index.html` plus `solarized.js` (light editor and terminal themes). One Dark is the dark theme. Theme choice and sidebar width are persisted in `localStorage`.
 

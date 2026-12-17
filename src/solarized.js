@@ -55,7 +55,7 @@ export const solarizedLightTerm = {
   background: c.base3, foreground: c.base00, cursor: c.base01, cursorAccent: c.base3,
   selectionBackground: "#e3dcc6",
   black: "#073642", red: c.red, green: c.green, yellow: c.yellow, blue: c.blue,
-  magenta: c.magenta, cyan: c.cyan, white: c.base2,
+  magenta: c.magenta, cyan: c.cyan, white: c.base1,
   brightBlack: c.base03, brightRed: c.orange, brightGreen: c.base01, brightYellow: c.base00,
-  brightBlue: "#839496", brightMagenta: c.violet, brightCyan: c.base1, brightWhite: c.base3,
+  brightBlue: "#839496", brightMagenta: c.violet, brightCyan: c.base1, brightWhite: c.base01, // base3 would equal the background
 };

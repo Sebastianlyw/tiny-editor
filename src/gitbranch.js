@@ -3,6 +3,7 @@
 // it catches checkouts made in the terminal or in other programs. Polling
 // pauses while the window is hidden.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 const bar = document.getElementById("gitbar");
 const nameEl = document.getElementById("gitbranch");
@@ -35,3 +36,4 @@ export function watchBranch(dir) {
 
 document.addEventListener("visibilitychange", () => { schedule(); if (!document.hidden) refresh(); });
 window.addEventListener("focus", refresh);
+listen("git-change", refresh);

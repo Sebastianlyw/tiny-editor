@@ -4,7 +4,11 @@ use serde::Serialize;
 use std::fs;
 use std::path::Path;
 
+mod browser;
+mod definition;
+mod git;
 mod pty;
+mod search;
 mod watch;
 
 #[derive(Serialize)]
@@ -15,6 +19,19 @@ struct Entry {
 }
 
 const SKIP: &[&str] = &[".git", "node_modules", "target", "__pycache__", ".venv"];
+
+/// Folders left out of the file index and content search: SKIP, plus cache
+/// folders (`.cache`, `cache`, `.pytest_cache`, `.parcel-cache`, ...) and a few
+/// well-known tool caches. They stay visible in the tree.
+fn skip_scan(name: &str) -> bool {
+    if SKIP.contains(&name) {
+        return true;
+    }
+    let n = name.to_ascii_lowercase();
+    let core = n.trim_matches(|c| c == '.' || c == '_');
+    core == "cache" || core.ends_with("_cache") || core.ends_with("-cache") || core.ends_with(".cache")
+        || [".next", ".nuxt", ".turbo", ".gradle", ".vs", ".angular", ".svelte-kit"].contains(&n.as_str())
+}
 
 #[tauri::command]
 fn list_dir(path: String) -> Result<Vec<Entry>, String> {
@@ -54,7 +71,7 @@ fn walk_files(root: &str) -> Vec<String> {
     WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
-        .filter_entry(|e| !SKIP.contains(&e.file_name().to_string_lossy().as_ref()))
+        .filter_entry(|e| !skip_scan(&e.file_name().to_string_lossy()))
         .build_parallel()
         .run(|| {
             let out = out.clone();
@@ -107,28 +124,35 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The single notebook lives at `<root>\note.txt`. Missing file reads as "".
-fn note_path(root: &str) -> Result<std::path::PathBuf, String> {
-    let r = Path::new(root);
-    if !r.is_dir() {
-        return Err("Folder does not exist".into());
-    }
-    Ok(r.join("note.txt"))
+/// The single notebook, shared by all folders:
+/// `%LOCALAPPDATA%\com.tinyeditor.app\note.txt`.
+fn note_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("note.txt"))
 }
 
-#[tauri::command]
-fn read_note(root: String) -> Result<String, String> {
-    let p = note_path(&root)?;
-    if !p.exists() {
-        return Ok(String::new());
-    }
-    read_utf8_limited(&p)
+#[derive(serde::Serialize)]
+struct Note {
+    path: String,
+    text: String,
 }
 
-/// Creates note.txt on first save.
+/// A missing note reads as "".
 #[tauri::command]
-fn save_note(root: String, content: String) -> Result<(), String> {
-    fs::write(note_path(&root)?, content).map_err(|e| e.to_string())
+fn read_note(app: tauri::AppHandle) -> Result<Note, String> {
+    let p = note_path(&app)?;
+    let text = if p.exists() { read_utf8_limited(&p)? } else { String::new() };
+    Ok(Note { path: p.to_string_lossy().into_owned(), text })
+}
+
+/// Creates the folder and note.txt on first save.
+#[tauri::command]
+fn save_note(app: tauri::AppHandle, content: String) -> Result<(), String> {
+    let p = note_path(&app)?;
+    if let Some(dir) = p.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(p, content).map_err(|e| e.to_string())
 }
 
 const MAX_TEXT: u64 = 20 * 1024 * 1024;
@@ -183,6 +207,96 @@ fn git_branch(root: String) -> Option<String> {
     }
 }
 
+/// Rejects names Windows cannot store as typed: path separators, reserved
+/// characters and device names, and trailing dots or spaces (Windows drops them).
+fn check_entry_name(name: &str) -> Result<(), String> {
+    let bad = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c));
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    if bad || reserved {
+        return Err(format!("Invalid name: {name:?}"));
+    }
+    Ok(())
+}
+
+/// Creates an empty file or a folder named `name` in `parent` and returns its
+/// path. Fails if anything with that name already exists.
+#[tauri::command]
+fn create_entry(parent: String, name: String, is_dir: bool) -> Result<String, String> {
+    check_entry_name(&name)?;
+    let dir = Path::new(&parent);
+    if !dir.is_dir() {
+        return Err("Folder does not exist".into());
+    }
+    let path = dir.join(&name);
+    let res = if is_dir {
+        fs::create_dir(&path)
+    } else {
+        fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ())
+    };
+    res.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{name} already exists"),
+        _ => e.to_string(),
+    })?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Moves a file or folder to the Recycle Bin (undoable from Explorer).
+#[tauri::command]
+fn delete_entry(path: String) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, SHFILEOPSTRUCTW};
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x4;
+    const FOF_NOCONFIRMATION: u16 = 0x10;
+    const FOF_ALLOWUNDO: u16 = 0x40;
+    const FOF_NOERRORUI: u16 = 0x400;
+    // The shell needs a full path with backslashes; never the drive root.
+    let path = path.replace('/', "\\");
+    let p = Path::new(&path);
+    if !p.is_absolute() || p.parent().is_none() {
+        return Err("Invalid path".into());
+    }
+    if fs::symlink_metadata(p).is_err() {
+        return Err("Not found".into());
+    }
+    let mut from: Vec<u16> = p.as_os_str().encode_wide().collect();
+    from.extend([0, 0]); // a double-NUL-terminated list of one path
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE as _;
+    op.pFrom = from.as_ptr();
+    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as _;
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(format!("Cannot move to the Recycle Bin (error {code:#x}); the file may be in use"));
+    }
+    Ok(())
+}
+
+/// Renames a file or folder inside its own folder and returns the new path.
+/// Fails if another entry already has that name; a change of case only is allowed.
+#[tauri::command]
+fn rename_entry(path: String, name: String) -> Result<String, String> {
+    check_entry_name(&name)?;
+    let from = Path::new(&path);
+    let parent = from.parent().ok_or("Invalid path")?;
+    if fs::symlink_metadata(from).is_err() {
+        return Err("Not found".into());
+    }
+    let to = parent.join(&name);
+    let same = from.file_name().map(|n| n.to_string_lossy().to_lowercase()) == Some(name.to_lowercase());
+    if !same && fs::symlink_metadata(&to).is_ok() {
+        return Err(format!("{name} already exists"));
+    }
+    fs::rename(from, &to).map_err(|e| e.to_string())?;
+    Ok(to.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn write_text(path: String, content: String) -> Result<(), String> {
     if !Path::new(&path).is_file() {
@@ -196,10 +310,19 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyState::default())
         .manage(watch::WatchState::default())
+        .setup(|app| {
+            git::init(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text, git_branch,
-            pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill,
-            watch::watch_folder
+            list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text, create_entry, rename_entry, delete_entry, git_branch,
+            pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill, pty::pty_agents,
+            watch::watch_folder, search::search_content, definition::find_definitions, search::cancel_search,
+            git::git_graph, git::git_branches, git::diff_texts, git::git_checkout, git::git_create_branch, git::git_delete_branch,
+            git::git_delete_remote_branch, git::git_fetch, git::git_push, git::git_pull, git::git_blame,
+            git::git_status, git::git_stage, git::git_unstage, git::git_diff, git::git_commit_detail, git::git_commit_diff, git::git_last_message, git::git_commit, git::git_discard, git::git_stash, git::git_ignore,
+            browser::browser_open, browser::browser_navigate, browser::browser_bounds,
+            browser::browser_visible, browser::browser_go, browser::browser_close,
         ])
         .run(tauri::generate_context!())
         .expect("error while running app");
@@ -235,6 +358,24 @@ mod tests {
     }
 
     #[test]
+    fn create_entry_validates_and_refuses_overwrite() {
+        let dir = std::env::temp_dir().join(format!("tiny-editor-create-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let parent = dir.to_string_lossy().into_owned();
+        for bad in ["", "..", "a/b", "a\\b", "x:y", "con", "Nul.txt", "COM1", "trail.", "trail "] {
+            assert!(create_entry(parent.clone(), bad.into(), false).is_err(), "{bad:?}");
+        }
+        let f = create_entry(parent.clone(), "new.txt".into(), false).unwrap();
+        assert!(Path::new(&f).is_file());
+        assert!(create_entry(parent.clone(), "new.txt".into(), false).unwrap_err().contains("already exists"));
+        let d = create_entry(parent.clone(), "sub".into(), true).unwrap();
+        assert!(Path::new(&d).is_dir());
+        assert!(create_entry(parent, "console.log".into(), false).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn git_branch_reads_head() {
         let dir = std::env::temp_dir().join(format!("tiny-editor-git-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -263,7 +404,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Sub")).unwrap();
         fs::create_dir_all(dir.join("node_modules")).unwrap();
-        for f in ["b.txt", "A.txt", "Sub/c.txt", "node_modules/x.js"] {
+        fs::create_dir_all(dir.join(".pytest_cache")).unwrap();
+        for f in ["b.txt", "A.txt", "Sub/c.txt", "node_modules/x.js", ".pytest_cache/y.txt"] {
             fs::write(dir.join(f), "").unwrap();
         }
         assert_eq!(walk_files(&dir.to_string_lossy()), ["A.txt", "b.txt", "Sub/c.txt"]);

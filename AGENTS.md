@@ -14,6 +14,8 @@ Use Windows with WebView2, stable Rust with the MSVC toolchain, and Visual Studi
 - `npm run dev` starts the desktop app, serves Vite on port 5173, and rebuilds when Rust changes.
 - `npm run build` creates `src-tauri/target/release/tiny-editor.exe`.
 
+After every code change, run `npm run build` and copy `src-tauri/target/release/tiny-editor.exe` into `bin/` (only when the build succeeds).
+
 Both Tauri commands use `scripts/copy-decoders.mjs` to populate `public/decoders/` for offline 3D previews.
 
 ## Coding Style

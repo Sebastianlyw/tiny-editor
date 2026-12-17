@@ -37,8 +37,23 @@ fn skipped(base: &Path, p: &Path) -> bool {
     rel.components().any(|c| crate::SKIP.contains(&c.as_os_str().to_string_lossy().as_ref()))
 }
 
+/// Changes to git state (index, HEAD, refs, ...) in `<root>/.git`. Lock files,
+/// objects and logs are left out: they change together with the files that matter,
+/// and leaving them out keeps git's own reads from causing refresh loops.
+fn git_meta(base: &Path, p: &Path) -> bool {
+    let Ok(rel) = p.strip_prefix(base) else { return false };
+    let mut parts = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    if parts.next().as_deref() != Some(".git") {
+        return false;
+    }
+    let second = parts.next();
+    !matches!(second.as_deref(), None | Some("objects") | Some("logs"))
+        && !p.extension().is_some_and(|e| e == "lock")
+}
+
 /// Watches `root` recursively. Events are batched until things are quiet for
-/// 250 ms (at most 1 s), then sent as one `fs-change` event.
+/// 250 ms (at most 1 s), then sent as one `fs-change` event. Changes to git
+/// state send a `git-change` event (with the root) instead.
 #[tauri::command]
 pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) -> Result<(), String> {
     let mut slot = state.0.lock().unwrap();
@@ -50,6 +65,8 @@ pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) 
     let (tx, rx) = mpsc::sync_channel::<Event>(QUEUE);
     let lost = Arc::new(AtomicBool::new(false));
     let lost_cb = lost.clone();
+    let git = Arc::new(AtomicBool::new(false));
+    let git_cb = git.clone();
     let base_cb = base.clone();
     let mut watcher = recommended_watcher(move |res: notify::Result<Event>| {
         // Watcher errors and OS buffer overflows (Rescan) mean changes were missed:
@@ -67,8 +84,12 @@ pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) 
         if e.kind.is_access() {
             return;
         }
+        let git_hit = e.paths.iter().any(|p| git_meta(&base_cb, p));
+        if git_hit {
+            git_cb.store(true, Ordering::Relaxed);
+        }
         e.paths.retain(|p| !skipped(&base_cb, p));
-        if e.paths.is_empty() && !lost_cb.load(Ordering::Relaxed) {
+        if e.paths.is_empty() && !git_hit && !lost_cb.load(Ordering::Relaxed) {
             return;
         }
         match tx.try_send(e) {
@@ -106,6 +127,9 @@ pub fn watch_folder(app: AppHandle, state: State<'_, WatchState>, root: String) 
                 }
             }
             overflow |= lost.swap(false, Ordering::Relaxed);
+            if git.swap(false, Ordering::Relaxed) {
+                let _ = app.emit("git-change", base.to_string_lossy().into_owned());
+            }
             if paths.is_empty() && !overflow {
                 continue;
             }

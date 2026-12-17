@@ -14,6 +14,9 @@ Results where every word appears in the file name are listed first, then
 results where the words appear elsewhere in the path. At most 300 results.
 Enter opens the first result, Esc clears the search.
 
+Add :line or :line:column at the end to open the file there, e.g.
+main.js:120 or main.js:120:5. The number is not part of the name match.
+
   Syntax            Meaning                                  Example
   ----------------  ---------------------------------------  -------------------
   word              path contains "word"                     main
@@ -30,6 +33,8 @@ Enter opens the first result, Esc clears the search.
   in:a/b            folder path contains "a/b"               in:src/components
   name:file.ext     exact file name                          name:main.ts
   ^prefix           file name starts with "prefix"           ^readme
+  path:word         path contains "word" (same as word here) path:src
+  -path:word        exclude paths containing "word"          -path:test
 
 Filters can be combined. All of them must match.
 
@@ -43,22 +48,117 @@ Filters can be combined. All of them must match.
   "my notes"                   paths containing "my notes" (with the space)
 
 Note: folders listed in .gitignore, and .git / node_modules / target /
-__pycache__ / .venv, are not indexed at all.
+__pycache__ / .venv, are not indexed at all. Cache folders (.cache, cache,
+names ending in _cache / -cache such as .pytest_cache or .parcel-cache, and
+.next / .nuxt / .turbo / .gradle / .vs / .angular / .svelte-kit) are left out
+of search too, but still show in the file tree.
+
+
+SEARCH IN FILES  (Ctrl+Shift+F)
+-------------------------------
+
+The button next to the search box (or Ctrl+Shift+F) switches between file
+name search and search in file contents. Ctrl+P switches back.
+
+The same syntax as file search. Words, "phrases" and -word apply to the
+lines of the files; all other filters apply to the file path:
+
+  Syntax            Meaning (in file contents)               Example
+  ----------------  ---------------------------------------  -------------------
+  word1 word2       a line contains all words, in any order  use state
+  "two words"       a line contains the exact phrase         "use state"
+  -word             skip lines containing "word"             fetch -await
+  ext: *.ts in:     filter the files, as in file search      useState ext:tsx
+  name: ^prefix
+  path:word         only files whose path contains "word"    init path:src
+  -path:word        skip files whose path contains "word"    init -path:test
+
+Matching ignores case. To search for text that looks like a filter, put it
+in quotes: "ext:ts", "-flag", "path:x".
+
+Three switches next to the search box change how words match (they are
+remembered; Alt+C / Alt+W / Alt+R toggle them while the box has focus):
+
+  Aa   Match case                  Foo does not find foo
+  ab   Match whole word            use does not find user
+  .*   Regular expression          fn\s+\w+ finds function definitions
+
+With .* each word or "phrase" is a regular expression (Rust regex syntax);
+all of them must match the same line, -word skips lines that match. The
+path filters work as before. A wrong expression shows an error. Matches are
+highlighted with JavaScript's regex rules, which can differ slightly; the
+list of lines always comes from the Rust search. File search (Ctrl+P) does
+not use the switches.
+
+"Show TODOs" (More menu or command palette) searches for
+TODO|FIXME|HACK|XXX with all three switches on.
+
+Click a line to open the file at that line, or the file name to open it.
+At most 100 matches per file and 2000 in total. Binary files and files over
+2 MB are skipped.
 
 
 KEYBOARD SHORTCUTS
 ------------------
 
+  Ctrl+Shift+P  Command palette: every command with its shortcut
   Ctrl+O        Open folder
+  Ctrl+R        Open a recent folder (also: right-click the folder icon)
   Ctrl+S        Save the current file (or the note)
-  Ctrl+P        Search files
+  Ctrl+P        Search files (file.js:120 opens at line 120)
+  Ctrl+Shift+F  Search in files
   Ctrl+W        Close the current tab
-  Middle-click  Close a tab
+  Ctrl+Shift+T  Reopen the last closed tab (up to 20)
+  Ctrl+Tab      Switch tabs, most recently used first: hold Ctrl and press
+                Tab to step, release Ctrl to switch; Ctrl+Shift+Tab goes
+                backwards, Esc cancels. A quick Ctrl+Tab returns to the
+                previous tab
+  Ctrl+B        Hide / show the sidebar (also in the terminal)
+  Alt+Z         Word wrap on / off
+  Alt+Left / Alt+Right, mouse back / forward buttons
+                Go back / forward to where you were before a jump (file
+                switch, definition, references, Ctrl+G, outline, bookmark,
+                search result, terminal link). Up to 50 places
+  Ctrl+G        Go to line: 120, 120:5, +10 or 50%
+  Ctrl+Shift+O  Outline: functions, classes, methods, structs and Markdown
+                headings of the file; type to filter, Enter jumps
+  Shift+F12     Find references: searches the folder for the word under
+                the cursor (whole word, match case). A text search, so it
+                also lists comments and strings
+  Ctrl+F2       Add / remove a bookmark on the cursor line
+  F2 / Shift+F2 Next / previous bookmark in the file  Ctrl+ +/-     Larger / smaller text in the file view (editor and
+                Markdown preview) of the focused side; other panels keep
+                their size
+  Ctrl+0        Reset the file view text size
+  F12 / Ctrl+click
+                Go to definition of the name under the cursor. This is a
+                text search for lines such as "function name", "def name"
+                or "name = () =>", so it can offer several places to pick
+                from, or miss unusual definitions
+  Alt+click     Add another cursor
+
+  Editing (CodeMirror):
+  Ctrl+F        Find (the panel also replaces); F3 / Shift+F3 next / previous
+  Ctrl+D        Select the next occurrence of the word
+  Ctrl+Shift+L  Select all occurrences of the selection
+  Alt+Up/Down   Move the line(s) up / down
+  Shift+Alt+Up/Down  Copy the line(s) up / down
+  Ctrl+Shift+K  Delete the line
+  Alt+L         Select the line
+  Ctrl+Enter    Insert a blank line below
+  Ctrl+/        Toggle comment
+  Ctrl+[ / Ctrl+]  Indent less / more
+  Ctrl+Shift+[ / ]  Fold / unfold
+  Ctrl+Alt+[ / ]    Fold all / unfold all
+  Ctrl+Space    Show completions. Words from the file are suggested while
+                typing, except in Markdown and plain text files  Middle-click  Close a tab
   Esc           Clear search / close menu
 
   In the terminal:
   Ctrl+C        Copy when text is selected, otherwise interrupt
   Ctrl+V        Paste
+  Ctrl+F        Find in the terminal (see TERMINAL)
+  Ctrl+R        Stays the shell's history search
 
 
 TERMINAL
@@ -69,6 +169,18 @@ of the terminal bar opens another PowerShell or Bash terminal in a new tab.
 Added tabs can be closed with their x or a middle-click. The circular arrow
 restarts the current terminal. Opening a folder restarts the terminals in it.
 
+Ctrl+F in a terminal opens a search bar at its top right. Every match in
+the scrollback (up to 1000) is highlighted and the current one is marked;
+the counter shows e.g. 3/17. Enter / Shift+Enter (or the arrows) go to the
+next / previous match. Aa, ab and .* switch match case, whole word and
+regular expression (Alt+C / Alt+W / Alt+R). Esc closes the bar and returns
+to the terminal.
+The + menu also lists AI agent CLIs found on the PATH when the app started
+(kiro-cli, copilot, codex, claude, pi), e.g. "New PowerShell with claude".
+That opens a PowerShell tab with the agent already running; when the agent
+quits, the PowerShell prompt stays open. Restart the app after installing a
+new agent CLI to see it in the menu.
+
 
 GIT BRANCH
 ----------
@@ -76,6 +188,64 @@ GIT BRANCH
 When the opened folder is inside a git repository, the current branch is
 shown at the bottom of the sidebar. It updates after a checkout, including
 one made in the terminal.
+
+Click the branch name to switch branches: local branches (latest commit
+first, the current one marked) and remote branches that have no local
+branch tracking them. Type to filter, Enter switches. A remote branch is
+checked out as a local branch of the same name that tracks it. When git
+refuses (for example, uncommitted changes would be overwritten), the status
+bar shows the reason and Git Graph > Output has the full message.
+
+
+MERGE CONFLICTS
+---------------
+
+In a file with <<<<<<< / ======= / >>>>>>> blocks (and ||||||| base parts),
+the current and incoming parts are colored and each block has
+"Accept Current | Accept Incoming | Accept Both" above it. Ctrl+Z undoes it.
+The status bar shows the number of conflicts; click it for the next one.
+The command palette has Next Conflict and Previous Conflict.
+
+GIT GRAPH
+---------
+
+The git icon at the top of the sidebar opens the Git Graph
+for the opened folder's repository in place of the editor. Click the icon
+again, the x at the top right, or any file tab to close it. Git must be
+installed and on the PATH.
+
+The left side lists Local branches, then Remote branches. Click a section
+title to collapse or expand it. Each section has its own search box: words
+match the branch name or the author of its last commit (all words must
+match); Esc clears it. Local branches are sorted by last commit, newest first.
+
+Each branch shows its name, the time of its last commit and, for a local
+branch with an upstream, how many commits it is behind / ahead (0↓ 0↑).
+The second line shows the author, short hash and subject of that commit.
+
+The right side shows the latest 1000 commits as a graph, with branch and tag
+labels, author, date and short hash.
+
+Nothing happens on click or double-click. All actions are in the
+right-click menu:
+
+  Local branch            Checkout (switch to it)
+                          New Branch from Here...
+                          Delete Branch... (asks again to force-delete a
+                          branch that is not fully merged; the current
+                          branch cannot be deleted)
+  Remote branch           Checkout "<local>" (when a local branch tracks it)
+                          Checkout as New Local Branch... (tracks the remote)
+                          Delete Remote Branch... (deletes it on the server)
+  Commit                  New Branch from This Commit...
+                          Copy Commit Hash
+
+New branches are checked out right after they are created.
+
+Fetch downloads updates from all remotes and removes remote branches that
+were deleted on the server (git fetch --all --prune). The graph also
+reloads after each action and when the window gets focus. Git errors are
+shown in red in the top bar.
 
 
 TABS AND GROUPS
@@ -85,6 +255,42 @@ Every file opens in its own tab. Tabs are grouped by the file's parent folder.
 Click a group label to collapse or expand it; the editor keeps showing the
 current file. The x on a group label closes all tabs in that group. Clicking a tab highlights the file in the sidebar.
 
+Right-click a tab for Close, Close Others, Close to the Right (in the order
+the tab bar shows) and Close All for that side, then the file menu.
+
+The last session (folder, tabs on both sides with cursor, scroll and view
+mode, collapsed groups, note and help) is restored at startup. Browser and
+compare tabs are not. Files that no longer exist are skipped.
+
+
+STATUS BAR
+----------
+
+On the right: Ln / Col (with the selected character count or the number of
+cursors; click for Go to Line), the indentation (Spaces: 4 or Tab Size: 4,
+detected when the file opens; click to change it for this tab), the line
+endings (LF or CRLF, kept when saving; click to switch) and merge conflicts.
+When the sidebar is hidden, the button on the left brings it back.
+
+
+TOOLBAR AND MORE MENU
+---------------------
+
+Icons at the top of the sidebar: Open Folder (right-click: recent folders),
+Git Graph, New Browser Tab, Theme (click for the next one), Note, Command
+Palette and More. More has switches (Blame, Word Wrap, Show Whitespace, Auto
+Save, Trim Trailing Whitespace on Save, Insert Final Newline on Save; all
+remembered), Open Recent Folder, Compare Active File With, Show TODOs,
+Bookmarks, Toggle Sidebar and Help. Themes can also be picked by name in the
+command palette ("Theme: Quiet Light").
+
+Auto Save saves changed files and the note when the editor loses focus, the
+tab changes, the window loses focus, and before another folder opens or the
+window closes. Trim Trailing Whitespace (not in Markdown, where two spaces
+mean a line break) and Insert Final Newline run as one edit, so Ctrl+Z undoes
+them.
+
+Closing the window with unsaved files asks: Save All, Don't Save or Cancel.
 
 PREVIEWS
 --------
@@ -116,10 +322,53 @@ RIGHT-CLICK MENU
 
   All files               Reveal in Folder (opens Explorer with the file selected)
   .md / .svg / .gltf      Preview or Raw (text) view
+  All files               Copy Path (the full path, e.g. C:\proj\src\a.js)
+  Text files              Open in Right Split (greyed out when the file is
+                          already open on the left, or is not a text file)
+  .md                     Side by Side: editor and live preview next to
+                          each other, scrolling together
+  Text files              Select for Compare, then Compare with '<name>' on
+                          another file: a diff tab (open files use the
+                          editor text). Line endings are ignored; when they
+                          differ the header says so. The command palette
+                          has Compare Active File With...
+
+
+BOOKMARKS
+---------
+
+Ctrl+F2 toggles a bookmark (a mark in the gutter) on the cursor line; F2 /
+Shift+F2 jump to the next / previous one. Bookmarks move with their lines
+while you edit and are kept per file after a restart. "Bookmarks..." lists
+all of them; "Clear Bookmarks in File" removes this file's.
+
+RIGHT SPLIT
+-----------
+
+"Open in Right Split" opens a second editor to the right. It has one row of
+tabs (no groups) and shows text files; Markdown can also be previewed there.
+Drag the bar between the two editors to resize; the width is remembered.
+A file is open on one side only: opening a file that is already on the right
+(from the tree or search) switches to it there. When the last tab on the
+right is closed, the right side closes.
+
+Ctrl+S, Ctrl+W and Ctrl + +/-/0 apply to the side you last clicked or typed
+in; the status bar shows its file. Note, Help and Git Graph open on the left.
 
 
 NOTE
 ----
 
-The note icon opens one notebook per folder: note.txt in the opened folder.
-It is created the first time you save it.
+The note icon opens one notebook shared by all folders. It is saved as
+%LOCALAPPDATA%\com.tinyeditor.app\note.txt and created the first time you
+save it.
+
+BROWSER
+-------
+
+The globe icon at the top of the sidebar opens a new browser tab in the
+main area; each click opens another one. Type an address (example.com,
+localhost:5173) or search words in the bar above the page and press Enter.
+The arrows go back and forward; the circle reloads. Links that open a new
+window load in the same tab. Only http and https pages open. While the page
+has keyboard focus, editor shortcuts such as Ctrl+W do not reach the app.

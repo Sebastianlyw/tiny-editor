@@ -7,30 +7,84 @@
 //   in:src           a folder in the path contains "src"
 //   name:main.ts     exact file name
 //   ^main            file name starts with "main"
+//   path:src         path contains "src" (-path:test excludes)
+//
+// In content search, words, "phrases" and -word apply to the lines of the
+// files; ext:, *.x, in:, name:, ^x and path: still filter the file paths.
 
-export function parseQuery(input) {
-  const q = { terms: [], exclude: [], ext: [], folders: [], names: [], prefixes: [] };
+// Index paths use "/", so path filters accept "\" too. Words that search file
+// contents keep their backslashes ("C:\Dev" finds that literal text).
+const slashes = (s) => s.replaceAll("\\", "/");
+
+// `opts.keepCase`: words keep their case (case-sensitive content search).
+// `opts.regex`: words are regular expressions, so "^x" is not a prefix filter.
+export function parseQuery(input, opts = {}) {
+  const q = { terms: [], exclude: [], ext: [], folders: [], names: [], prefixes: [], paths: [], pathExclude: [] };
   const re = /(-?)(?:"([^"]*)"?|(\S+))/g;
   let m;
-  while ((m = re.exec(input.toLowerCase().replaceAll("\\", "/")))) {
+  while ((m = re.exec(input))) {
     const neg = m[1] === "-";
-    const tok = m[2] ?? m[3];
-    if (!tok) continue;
-    if (neg) { q.exclude.push(tok); continue; }
-    if (m[2] !== undefined) { q.terms.push(tok); continue; } // quoted: literal
+    const orig = m[2] ?? m[3];
+    if (!orig) continue;
+    const tok = orig.toLowerCase();
+    const word = opts.keepCase ? orig : tok;
+    if (neg) {
+      const v = m[2] === undefined && tok.match(/^path:(.+)$/);
+      if (v) q.pathExclude.push(slashes(v[1])); else q.exclude.push(word);
+      continue;
+    }
+    if (m[2] !== undefined) { q.terms.push(word); continue; } // quoted: literal
     let v;
     if ((v = tok.match(/^ext:(.+)$/))) q.ext.push(...v[1].split(",").filter(Boolean).map((e) => e.replace(/^\./, "")));
-    else if ((v = tok.match(/^\*\.(.+)$/))) q.ext.push(v[1]);
-    else if ((v = tok.match(/^in:(.+)$/))) q.folders.push(v[1].replace(/^\/|\/$/g, ""));
+    else if (!opts.regex && (v = tok.match(/^\*\.(.+)$/))) q.ext.push(v[1]);
+    else if ((v = tok.match(/^in:(.+)$/))) q.folders.push(slashes(v[1]).replace(/^\/|\/$/g, ""));
     else if ((v = tok.match(/^name:(.+)$/))) q.names.push(v[1]);
-    else if (tok.length > 1 && tok.startsWith("^")) q.prefixes.push(tok.slice(1));
-    else q.terms.push(tok);
+    else if ((v = tok.match(/^path:(.+)$/))) q.paths.push(slashes(v[1]));
+    else if (!opts.regex && tok.length > 1 && tok.startsWith("^")) q.prefixes.push(tok.slice(1));
+    else q.terms.push(word);
   }
   return q;
 }
 
-export const isEmptyQuery = (q) =>
-  !q.terms.length && !q.exclude.length && !q.ext.length && !q.folders.length && !q.names.length && !q.prefixes.length;
+/**
+ * Content search highlight: [start, end) ranges in `line` of the words, with
+ * the same options as the Rust search (JS regex syntax differs slightly, so
+ * a highlight may be missing where Rust still found the line).
+ */
+export function contentRanges(terms, line, { caseSensitive, wholeWord, regex } = {}) {
+  const ranges = [];
+  for (const t of terms) {
+    let src = regex ? t : t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (wholeWord) src = `\\b(?:${src})\\b`;
+    let re;
+    try { re = new RegExp(src, caseSensitive ? "gu" : "giu"); } catch { continue; }
+    for (const m of line.matchAll(re)) {
+      if (!m[0].length) continue;
+      ranges.push([m.index, m.index + m[0].length]);
+      if (ranges.length > 200) break;
+    }
+  }
+  return mergeRanges(ranges);
+}
+
+/** True when no path filter at all is given (content search then walks every file). */
+export const hasPathFilter = (q) =>
+  q.ext.length || q.folders.length || q.names.length || q.prefixes.length || q.paths.length || q.pathExclude.length;
+
+export const isEmptyQuery = (q) => !q.terms.length && !q.exclude.length && !hasPathFilter(q);
+
+/** File search: words match paths, and path: / -path: are the same as plain words / -word. */
+export const fileQuery = (q) => ({ ...q, terms: [...q.terms.map(slashes), ...q.paths], exclude: [...q.exclude.map(slashes), ...q.pathExclude], paths: [], pathExclude: [] });
+
+/** Content search: only the path filters, for narrowing the files. */
+export const pathOnlyQuery = (q) => ({ ...q, terms: q.paths, exclude: q.pathExclude, paths: [], pathExclude: [] });
+
+/** [start, end) ranges of every occurrence of `terms` in the lower-cased line `s`. */
+export function lineRanges(terms, s) {
+  const ranges = [];
+  for (const t of terms) for (let at = s.indexOf(t); at >= 0 && t; at = s.indexOf(t, at + t.length)) ranges.push([at, at + t.length]);
+  return mergeRanges(ranges);
+}
 
 /** Returns -1 for no match, 0 = strong (all words in the file name), 1 = path match. */
 export function matchPath(q, p) {
@@ -73,6 +127,10 @@ export function highlightRanges(q, p) {
     const at = p.lastIndexOf(f, nameStart - 1);
     if (at >= 0 && at < nameStart) ranges.push([at, at + f.length]);
   }
+  return mergeRanges(ranges);
+}
+
+function mergeRanges(ranges) {
   ranges.sort((a, b) => a[0] - b[0]);
   const merged = [];
   for (const r of ranges) {

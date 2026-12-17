@@ -57,6 +57,20 @@ fn find_pwsh() -> String {
     "powershell.exe".into()
 }
 
+/// AI agent CLIs that can be started in a new PowerShell terminal. Only these
+/// fixed names are ever run, so the frontend cannot inject a command.
+const AGENTS: [&str; 5] = ["kiro-cli", "copilot", "codex", "claude", "pi"];
+
+fn on_path(name: &str) -> bool {
+    ["exe", "cmd", "bat", "ps1"].iter().any(|ext| which(&format!("{name}.{ext}")).is_some())
+}
+
+/// The agent CLIs from AGENTS found on PATH, in that order.
+#[tauri::command]
+pub fn pty_agents() -> Vec<&'static str> {
+    AGENTS.into_iter().filter(|a| on_path(a)).collect()
+}
+
 fn shell(kind: &str) -> Result<(String, Vec<&'static str>), String> {
     if kind == "bash" {
         // Git for Windows bash (no WSL distro is required).
@@ -77,6 +91,7 @@ pub fn pty_start(
     app: AppHandle,
     state: State<'_, PtyState>,
     shell_kind: String,
+    agent: Option<String>,
     cwd: Option<String>,
     cols: u16,
     rows: u16,
@@ -87,6 +102,14 @@ pub fn pty_start(
     let (exe, args) = shell(&shell_kind)?;
     let mut cmd = CommandBuilder::new(exe);
     cmd.args(args);
+    // Run the agent inside PowerShell; -NoExit keeps the shell open after it quits.
+    if let Some(a) = agent {
+        let a = AGENTS.into_iter().find(|x| *x == a).ok_or("Unknown agent CLI")?;
+        if shell_kind == "bash" {
+            return Err("Agent CLIs start in PowerShell only".into());
+        }
+        cmd.args(["-NoExit", "-Command", a]);
+    }
     cmd.env("TERM", "xterm-256color");
     let dir = cwd
         .filter(|d| Path::new(d).is_dir())

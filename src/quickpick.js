@@ -37,7 +37,11 @@ export function quickPick(opts) {
   input.placeholder = opts.placeholder ?? "";
   box.hidden = false;
   render();
-  if (!opts.noInput) { input.focus(); input.select(); }
+  if (!opts.noInput) {
+    input.focus();
+    // A given value (the palette's ">") keeps the caret at its end; otherwise select it.
+    if (opts.value) input.setSelectionRange(input.value.length, input.value.length); else input.select();
+  }
   return { move, accept, cancel: () => close(true) };
 }
 

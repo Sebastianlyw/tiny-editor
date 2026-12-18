@@ -24,7 +24,7 @@ import { blame, refreshBlame, isBlameEnabled, setBlameEnabled, onBlameStale } fr
 import { parseQuery, isEmptyQuery, matchPath, highlightRanges, hasPathFilter, fileQuery, pathOnlyQuery, contentRanges } from "./search.js";
 import { newBrowserTab, showBrowser, closeBrowser, onBrowserChange } from "./browser.js";
 import { quickPick, isQuickPickOpen } from "./quickpick.js";
-import { register, runCommand, openCommandPalette, menuItems } from "./commands.js";
+import { register, runCommand, openCommandPalette, menuItems, setPaletteProvider } from "./commands.js";
 import { outline } from "./outline.js";
 import { bookmarkExtension, bookmarkLines, loadBookmarks, clearBookmarksSpec, toggleBookmark, gotoBookmark, bookmarksChanged, stored as storedBookmarks, saveBookmarks } from "./bookmarks.js";
 import { conflictExtension, conflictCount, gotoConflict } from "./conflicts.js";
@@ -2025,6 +2025,57 @@ function openOutline() {
     } });
 }
 
+// Command palette without ">": files by name (as Ctrl+P, with "file:line"),
+// ":line[:col]" in the focused editor and "@name" for its outline.
+function jumpInView(v, line, col = 0) {
+  recordNav();
+  const doc = v.state.doc;
+  const l = doc.line(Math.min(Math.max(line, 1), doc.lines));
+  const pos = Math.min(l.from + Math.max(col - 1, 0), l.to);
+  v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+  v.focus();
+}
+const noop = () => {};
+setPaletteProvider((q) => {
+  if (q.startsWith(":") || q.startsWith("@")) {
+    const [t, v] = focusedText();
+    if (!t) return [{ label: "Open a text file first", run: noop }];
+    if (q.startsWith(":")) {
+      const m = /^:\s*(\d+)(?::(\d+))?$/.exec(q), n = v.state.doc.lines;
+      if (!m) return [{ label: `Type a line number between 1 and ${n}`, run: noop }];
+      return [{ label: `Go to line ${m[1]}` + (m[2] ? `, column ${m[2]}` : ""), run: () => jumpInView(v, +m[1], +(m[2] ?? 0)) }];
+    }
+    const words = q.slice(1).split(/\s+/).filter(Boolean);
+    return outline(v.state)
+      .filter((o) => words.every((w) => o.label.toLowerCase().includes(w)))
+      .map((o) => ({ label: o.label, detail: `${o.kind}  :${o.line}`, indent: words.length ? 0 : o.depth, run: () => jumpInView(v, o.line) }));
+  }
+  if (!rootDir) return [{ label: "Open a folder first", run: noop }];
+  let raw = q, goLine = 0, goCol = 0;
+  const at = /:(\d+)(?::(\d+))?$/.exec(raw);
+  if (at) { goLine = +at[1]; goCol = +(at[2] ?? 0); raw = raw.slice(0, at.index); }
+  const base = rootDir.replace(/[\\/]+$/, "") + "\\";
+  const open = (path) => () => (goLine ? openAtLine(path, goLine, goCol) : (recordNav(), openFile(path)));
+  if (!raw) {
+    // Empty: the open files, most recently used first.
+    return [...new Set(mru.concat(rmru, tabs, rtabs))]
+      .filter((t) => t.kind === "file")
+      .map((t) => ({ label: baseName(t.path), detail: t.path.startsWith(base) ? t.path.slice(base.length) : t.path, hint: "open", run: open(t.path) }));
+  }
+  if (indexRoot !== rootDir) { buildIndex(); return [{ label: "Indexing files... type again in a moment", run: noop }]; }
+  const fq = fileQuery(parseQuery(raw));
+  if (isEmptyQuery(fq)) return [];
+  const strong = [], weak = [];
+  for (let i = 0; i < indexLower.length && strong.length < 100; i++) {
+    const r = matchPath(fq, indexLower[i]);
+    if (r === 0) strong.push(i);
+    else if (r === 1 && weak.length < 100) weak.push(i);
+  }
+  return strong.concat(weak).slice(0, 100).map((i) => {
+    const rel = index[i], cut = rel.lastIndexOf("/");
+    return { label: rel.slice(cut + 1), detail: cut < 0 ? "" : rel.slice(0, cut).replaceAll("/", "\\"), run: open(base + rel.replaceAll("/", "\\")) };
+  });
+});
 // Bookmarks of all files: open tabs use their live state, others the saved lines.
 async function listBookmarks() {
   const all = storedBookmarks();
@@ -2291,7 +2342,7 @@ function focusSearch(content) {
 }
 
 // The "More" menu: secondary switches and actions, grouped.
-$("palette").onclick = openCommandPalette;
+$("palette").onclick = () => openCommandPalette();
 $("more").onclick = (e) => {
   e.stopPropagation();
   const r = e.currentTarget.getBoundingClientRect();

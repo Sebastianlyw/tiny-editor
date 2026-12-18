@@ -101,7 +101,9 @@ At most 100 matches per file and 2000 in total. Binary files and files over
 KEYBOARD SHORTCUTS
 ------------------
 
-  Ctrl+Shift+P  Command palette: every command with its shortcut
+  Ctrl+Shift+P  Command palette: every command with its shortcut. Delete the >
+                to search files by name (main.js:120 opens at a line),
+                type :120 to go to a line or @name to go to a symbol
   Ctrl+O        Open folder
   Ctrl+R        Open a recent folder (also: right-click the folder icon)
   Ctrl+S        Save the current file (or the note)

@@ -1,5 +1,9 @@
 # Changes since 2026-12-10 morning
 
+## Command palette modes (2026-12-17)
+
+- The command palette (Ctrl+Shift+P) opens with `>` and lists commands. Delete the `>` and it searches files by name, with the same matching and filters as Ctrl+P and `file.js:120[:5]`. With nothing typed it lists the open files. `:120` or `:120:5` goes to a line, `@name` lists the symbols of the current file. Ctrl+P is unchanged.
+
 ## Memory use (2026-12-17)
 
 - **Show Memory Usage** in the command palette shows the page's JS heap, the number of tabs (and how many are slimmed) and DOM elements in the status bar.

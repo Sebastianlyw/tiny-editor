@@ -1,5 +1,13 @@
 # Changes since 2026-12-10 morning
 
+## Memory use (2026-12-17)
+
+- **Show Memory Usage** in the command palette shows the page's JS heap, the number of tabs (and how many are slimmed) and DOM elements in the status bar.
+- **Terminal scrollback** is 2000 lines per terminal (was 5000).
+- **Git Graph frees its data when closed**: the commit graph, branch lists, commit details and diffs are dropped and loaded again on the next open. The Output log, filters and the chosen view stay. A git action still running when the panel closes frees the data when it ends.
+- **Ctrl+B in a terminal goes to the shell** again (kiro-cli and others use it). It toggles the sidebar only outside the terminal; the Toggle Sidebar command still works everywhere.
+- **Background tabs are slimmed**: a saved file tab that is not shown, not among the 5 most recent tabs of its pane and unused for 5 minutes drops its undo history and syntax tree (checked once a minute). Text, selection, scroll, language, indentation and bookmarks stay. Undo after reopening such a tab starts from that point. Tabs with unsaved changes are never slimmed.
+
 None of this work is committed yet. The last commit is `47d03b4` (2026-12-02, "Add multiple terminal tabs and sidebar Git branch display"). Every changed or new file was last saved between 2026-12-10 11:01 and 2026-12-11 13:30. The list below covers the full uncommitted diff (`git diff` plus untracked files). A change made between Dec 2 and Dec 9 in a file that was edited again later would also show up here.
 
 ## Spec plan features (2026-12-17)
@@ -20,7 +28,7 @@ All items of `SPEC-PLAN.md`. The exe grew from 8,264,704 to 8,307,200 bytes (+41
 - **Terminal search** (X1): Ctrl+F in a terminal opens a search bar with Aa / ab / .*, previous / next and a match counter; all matches are highlighted in theme colors.
 - **Compare files** (C1): Select for Compare / Compare with 'x' in the file menu and Compare Active File With... in the palette open a diff tab (new `diff_texts` command running `git diff --no-index`). Line endings are ignored and noted. `diffView` moved to `src/diffview.js`.
 - **Markdown side by side** (M1): a Side by Side mode (file menu, palette) shows the editor and a live preview (200 ms after typing) that scroll together. Mermaid diagrams are cached by source, so unchanged diagrams do not redraw.
-- Ctrl+R in a terminal stays the shell's history search; Ctrl+B, Ctrl+Tab, Ctrl+Shift+P/T/F/O reach the app from the terminal.
+- Ctrl+R and Ctrl+B in a terminal stay with the shell (kiro-cli uses Ctrl+B); Ctrl+Tab, Ctrl+Shift+P/T/F/O reach the app from the terminal.
 
 ### New shortcuts
 

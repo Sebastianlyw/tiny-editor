@@ -39,7 +39,7 @@ function createTab(kind, closable, agent = null) {
     fontFamily: "Cascadia Mono, Consolas, monospace",
     fontSize: 13,
     cursorBlink: true,
-    scrollback: 5000,
+    scrollback: 2000,
     theme: termTheme(),
     minimumContrastRatio: contrast(),
     // The search addon highlights all matches with the (proposed) decoration API.
@@ -56,7 +56,8 @@ function createTab(kind, closable, agent = null) {
 
   term.onData((data) => tab.id && invoke("pty_write", { id: tab.id, data }));
   // Ctrl+C copies when text is selected, otherwise goes to the shell; Ctrl+V pastes.
-  // Ctrl+F opens the terminal search. App shortcuts (Ctrl+B, Ctrl+Tab, ...) go to the app.
+  // Ctrl+F opens the terminal search. App shortcuts (Ctrl+Tab, ...) go to the app;
+  // Ctrl+B stays in the terminal (shells and CLIs such as kiro-cli use it).
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== "keydown" || !e.ctrlKey) return true;
     const k = e.key.toLowerCase();
@@ -67,7 +68,7 @@ function createTab(kind, closable, agent = null) {
     }
     if (k === "f" && !e.shiftKey && !e.altKey) { e.preventDefault(); openSearch(); return false; }
     if (k === "v") return false; // browser paste event -> xterm handles it
-    if (k === "o" || k === "p" || k === "s" || k === "b" || k === "tab") return false; // leave app shortcuts alone
+    if (k === "o" || k === "p" || k === "s" || k === "tab") return false; // leave app shortcuts alone
     if (e.shiftKey && (k === "f" || k === "t")) return false;
     return true;
   });

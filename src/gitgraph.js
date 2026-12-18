@@ -93,8 +93,25 @@ export function openGitGraph(dir, changed) {
 }
 
 export function closeGitGraph() {
+  if (panel.hidden) return;
   panel.hidden = true;
   mainEl.classList.remove("git");
+  release();
+}
+
+// Frees the commit graph, branch lists, details and diffs while the panel is
+// closed; opening it loads them again. The view (graph or Changes), filters
+// and the Output log are kept. A running git action keeps its data.
+function release() {
+  if (busy) return;
+  cancelPrompt?.();
+  loadSeq++;
+  data = null; dataRoot = null; changes = []; diffFor = null;
+  closeDetail();
+  logEl.replaceChildren(); clearBranches();
+  for (const p of panes) { p.selected.clear(); p.anchor = null; }
+  for (const el of panel.querySelectorAll(".gclist, .gddiff, .gdfiles")) el.replaceChildren();
+  diffEl.innerHTML = `<div class="gcempty">Select a file to view the diff</div>`;
 }
 
 function say(text, error) {
@@ -135,7 +152,7 @@ async function run(label, action, checkout) {
   } catch (e) { error = String(e); }
   busy = false;
   panel.classList.remove("busy");
-  await load();
+  if (panel.hidden) release(); else await load();
   // The full git output is in the Output panel; the bar shows the first line.
   if (error) say(error.includes("\n") ? error.slice(0, error.indexOf("\n")) + " (see Output)" : error, true);
 }

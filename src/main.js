@@ -694,7 +694,29 @@ window.addEventListener("mouseup", (e) => {
 
 // Most recently used tabs per pane, for Ctrl+Tab.
 const mru = [], rmru = [];
-const touchMru = (list, t) => { const i = list.indexOf(t); if (i >= 0) list.splice(i, 1); if (t) list.unshift(t); };
+const touchMru = (list, t) => { const i = list.indexOf(t); if (i >= 0) list.splice(i, 1); if (t) list.unshift(t); if (t) { t.used = Date.now(); t.lean = false; } };
+
+// Background tabs that are saved and unused for a while drop their undo
+// history and syntax tree: the state is rebuilt from the text, keeping the
+// selection, language, indentation and bookmarks. The 5 most recent tabs of
+// each pane are kept as they are.
+const LEAN_AFTER = 5 * 60 * 1000, KEEP_RECENT = 5;
+function leanTabs() {
+  const now = Date.now();
+  for (const [list, order] of [[tabs, mru], [rtabs, rmru]]) {
+    const recent = new Set(order.slice(0, KEEP_RECENT));
+    for (const t of list) {
+      if (t.lean || t.dirty || t.binary || t.kind !== "file" || t === active || t === ractive || recent.has(t)) continue;
+      if (now - (t.used ?? 0) < LEAN_AFTER) continue;
+      const s = t.state;
+      let n = tabState(t, s.doc);
+      n = n.update({ selection: s.selection, effects: lang.reconfigure(lang.get(s) ?? []) }).state;
+      t.state = n.update(loadBookmarks(t.path)).state;
+      t.lean = true;
+    }
+  }
+}
+setInterval(leanTabs, 60 * 1000);
 
 // Recently closed file tabs, for Ctrl+Shift+T (at most 20).
 const closedTabs = [];
@@ -1840,6 +1862,16 @@ onBrowserChange((t, error) => {
   if (error) status.textContent = error;
   else if (t === active && !focusRight) setStatus();
 });
+// JS heap of this page (Chromium's performance.memory), plus tab and terminal counts.
+function showMemory() {
+  const m = performance.memory;
+  const mb = (n) => (n / 1048576).toFixed(1) + " MB";
+  const all = [...tabs, ...rtabs];
+  const lean = all.filter((t) => t.lean).length;
+  status.textContent = (m ? `JS heap ${mb(m.usedJSHeapSize)} of ${mb(m.totalJSHeapSize)}` : "JS heap size unavailable")
+    + `, ${all.length} tabs (${lean} slimmed), ${document.getElementsByTagName("*").length} elements`;
+}
+
 function toggleGitGraph() {
   if (isGitGraphOpen()) { closeGitGraph(); updateStatusInfo(); return; }
   if (!rootDir) { status.textContent = "Open a folder first to see its git graph."; return; }
@@ -2210,6 +2242,7 @@ register(
   { id: "tab.reopen", label: "Reopen Closed Tab", key: "Ctrl+Shift+T", run: reopenClosed },
   { id: "tab.switch", label: "Switch Tab (Most Recently Used)", key: "Ctrl+Tab", run: () => startTabSwitchSticky() },
   { id: "view.gitGraph", label: "Git Graph", run: toggleGitGraph, checked: isGitGraphOpen },
+  { id: "help.memory", label: "Show Memory Usage", run: showMemory },
   { id: "view.blame", label: "Blame", run: toggleBlame, checked: isBlameEnabled },
   { id: "view.browser", label: "New Browser Tab", run: openBrowserTab },
   { id: "view.note", label: "Open Note", run: openNote },
@@ -2337,7 +2370,7 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.shiftKey && k === "f") { e.preventDefault(); focusSearch(true); return; }
   if (ctrl && e.shiftKey && k === "o") { e.preventDefault(); openOutline(); return; }
   if (ctrl && e.shiftKey && k === "t") { e.preventDefault(); reopenClosed(); return; }
-  if (ctrl && !e.shiftKey && !e.altKey && k === "b") { e.preventDefault(); setSidebar(sideEl.hidden); return; }
+  if (ctrl && !e.shiftKey && !e.altKey && k === "b" && !e.target.closest?.(".xterm")) { e.preventDefault(); setSidebar(sideEl.hidden); return; }
   if (e.altKey && !ctrl && !e.shiftKey && k === "z") { e.preventDefault(); runCommand("view.wrap"); return; }
   if (e.altKey && !ctrl && !e.shiftKey && !e.defaultPrevented && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !isQuickPickOpen()
     && !(document.activeElement instanceof HTMLInputElement) && !document.activeElement?.closest?.(".xterm")) {

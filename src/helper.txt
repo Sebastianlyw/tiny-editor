@@ -113,7 +113,7 @@ KEYBOARD SHORTCUTS
                 Tab to step, release Ctrl to switch; Ctrl+Shift+Tab goes
                 backwards, Esc cancels. A quick Ctrl+Tab returns to the
                 previous tab
-  Ctrl+B        Hide / show the sidebar (also in the terminal)
+  Ctrl+B        Hide / show the sidebar (not in the terminal)
   Alt+Z         Word wrap on / off
   Alt+Left / Alt+Right, mouse back / forward buttons
                 Go back / forward to where you were before a jump (file
@@ -168,6 +168,7 @@ The terminal has a PowerShell tab and a Bash tab. The + button at the right
 of the terminal bar opens another PowerShell or Bash terminal in a new tab.
 Added tabs can be closed with their x or a middle-click. The circular arrow
 restarts the current terminal. Opening a folder restarts the terminals in it.
+Each terminal keeps the last 2000 lines of output.
 
 Ctrl+F in a terminal opens a search bar at its top right. Every match in
 the scrollback (up to 1000) is highlighted and the current one is marked;

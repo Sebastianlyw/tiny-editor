@@ -108,6 +108,30 @@ fn allow_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
     app.asset_protocol_scope().allow_directory(&path, true).map_err(|e| e.to_string())
 }
 
+/// The file or folder passed on the command line, for example by Explorer when
+/// a file is opened with Tiny Editor. A file is also added to the asset scope,
+/// so image and 3D previews work outside the opened folder.
+#[derive(Serialize)]
+struct LaunchPath {
+    path: String,
+    is_dir: bool,
+}
+
+#[tauri::command]
+fn launch_path(app: tauri::AppHandle) -> Option<LaunchPath> {
+    use tauri::Manager;
+    let arg = std::env::args_os().skip(1).find(|a| !a.to_string_lossy().starts_with('-'))?;
+    let path = std::path::absolute(Path::new(&arg)).ok()?;
+    let is_dir = path.is_dir();
+    if !is_dir && !path.is_file() {
+        return None;
+    }
+    if !is_dir {
+        let _ = app.asset_protocol_scope().allow_file(&path);
+    }
+    Some(LaunchPath { path: path.to_string_lossy().into_owned(), is_dir })
+}
+
 /// Opens Explorer with the file selected.
 #[tauri::command]
 fn reveal_in_folder(path: String) -> Result<(), String> {
@@ -315,7 +339,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_dir, index_files, allow_folder, reveal_in_folder, read_note, save_note, read_text, write_text, create_entry, rename_entry, delete_entry, git_branch,
+            list_dir, index_files, allow_folder, launch_path, reveal_in_folder, read_note, save_note, read_text, write_text, create_entry, rename_entry, delete_entry, git_branch,
             pty::pty_start, pty::pty_write, pty::pty_resize, pty::pty_kill, pty::pty_agents,
             watch::watch_folder, search::search_content, definition::find_definitions, search::cancel_search,
             git::git_graph, git::git_branches, git::diff_texts, git::git_checkout, git::git_create_branch, git::git_delete_branch,

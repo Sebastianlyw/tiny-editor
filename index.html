@@ -241,6 +241,25 @@
 #gitpanel .gostat { flex-shrink: 0; color: #98c379; }
 #gitpanel .goentry.err .gostat, #gitpanel .goentry.err pre { color: #e06c75; }
 #gitpanel .goentry pre { margin: 0 0 4px 74px; font: inherit; white-space: pre-wrap; word-break: break-word; opacity: .85; }
+#gitpanel .gbsplit { width: 4px; flex-shrink: 0; margin-right: -4px; position: relative; left: -2px; cursor: col-resize; z-index: 2; }
+#gitpanel .gbody.nobranches .gbsplit { display: none; }
+#gitpanel .gdleft, #gitpanel .gcfiles { position: relative; }
+#gitpanel .gcolsplit { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 2; }
+#gitpanel .growsplit { flex-shrink: 0; height: 4px; margin: -2px 0; position: relative; cursor: row-resize; z-index: 2; }
+#gitpanel .gdinfo { border-bottom: 1px solid var(--line); }
+#gitpanel .gcpsplit { border-top: 1px solid var(--line); height: 1px; margin: -2px 0 0; padding-bottom: 3px; }
+#gitpanel .gbsplit:hover, #gitpanel .gcolsplit:hover, #gitpanel .growsplit:hover, #gitpanel .gdsplit:hover, #gitpanel .gosplit:hover,
+#gitpanel .gbsplit.drag, #gitpanel .gcolsplit.drag, #gitpanel .growsplit.drag { background: var(--accent); }
+#gitpanel .gfilter { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 12px; }
+#gitpanel .gfilter input, #gitpanel .gfilter select { padding: 2px 6px; font: inherit; background: var(--input); color: var(--fg); border: 1px solid var(--btn); border-radius: 3px; outline: none; }
+#gitpanel .gfilter input { flex: 1; min-width: 80px; }
+#gitpanel .gfilter select { max-width: 220px; }
+#gitpanel .gfilter input:focus, #gitpanel .gfilter select:focus { border-color: var(--accent); }
+#gitpanel .gfcount { opacity: .6; white-space: nowrap; }
+#gitpanel .gfclear { padding: 1px 7px; }
+#gitpanel .gfclear[hidden], #gitpanel .grow[hidden] { display: none; }
+#gitpanel .glog.filtered .ggraph { display: none; }
+#gitpanel .glog.filtered .grow { padding-left: 4px; }
 #gitpanel .gcmore { padding: 6px; opacity: .6; font-style: italic; white-space: normal; }#ctxmenu { position: fixed; z-index: 10; min-width: 110px; padding: 4px 0; background: var(--bg); border: 1px solid var(--btnhover); border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #ctxmenu .item { padding: 4px 14px; }
 #ctxmenu .item.disabled { opacity: .45; cursor: default; background: none; }
@@ -316,6 +335,9 @@
   /* Terminal search */
   #termwrap { position: relative; }
   #termsearch { position: absolute; z-index: 5; top: 34px; right: 18px; display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--bg); border: 1px solid var(--btnhover); border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.3); font-size: 12px; }
+  /* Maximized terminal covers the whole main area. */
+  #main.termmax > #statusbar, #main.termmax > #panes, #main.termmax > #splitter { display: none !important; }
+  #main.termmax > #termwrap { flex: 1; height: auto !important; }
   #termsearch[hidden] { display: none; }
   #termsearch input { width: 180px; padding: 3px 6px; background: var(--input); color: var(--fg); border: 1px solid var(--accent); border-radius: 3px; outline: none; font: inherit; }
   #termsearch button { width: 24px; height: 22px; padding: 0; background: transparent; color: var(--fg); font: 600 11px Cascadia Mono, Consolas, monospace; }
@@ -360,6 +382,7 @@
     <div id="termwrap">
       <div id="termbar">
         <div id="termtabs"></div>
+        <button id="termmax" class="termicon" title="Maximize terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
         <button id="termrestart" class="termicon" title="Restart this terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
         <button id="termadd" class="termicon" title="New terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>

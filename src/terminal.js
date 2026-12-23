@@ -194,6 +194,17 @@ export function setTerminalTheme(name) {
 
 document.getElementById("termrestart").onclick = () => start(active);
 
+// Maximize: the terminal takes over the panes and status bar above it.
+const maxBtn = document.getElementById("termmax");
+const MAX_ICON = maxBtn.innerHTML;
+const RESTORE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>';
+maxBtn.onclick = () => {
+  const on = document.getElementById("main").classList.toggle("termmax");
+  maxBtn.innerHTML = on ? RESTORE_ICON : MAX_ICON;
+  maxBtn.title = on ? "Restore terminal" : "Maximize terminal";
+  active?.term.focus();
+};
+
 // ---------------------------------------------------------------- search
 // Ctrl+F in a terminal opens a search bar over its top right corner. All
 // matches in the scrollback are highlighted; Enter / Shift+Enter step through

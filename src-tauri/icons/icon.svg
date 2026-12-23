@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Tiny Editor: a light page with three lines of text and a blue text cursor. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#EAF1FA"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="72" width="880" height="880" rx="210" fill="url(#tile)" stroke="#CFDBEA" stroke-width="20"/>
+  <rect x="262" y="318" width="440" height="68" rx="34" fill="#2F7BF5"/>
+  <rect x="262" y="478" width="280" height="68" rx="34" fill="#A9B8CC"/>
+  <rect x="604" y="446" width="44" height="132" rx="22" fill="#2F7BF5"/>
+  <rect x="262" y="638" width="380" height="68" rx="34" fill="#A9B8CC"/>
+</svg>

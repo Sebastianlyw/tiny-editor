@@ -1,5 +1,14 @@
 # Changes since 2026-12-10 morning
 
+## Git Graph layout, terminal maximize, launch path and new icon (2026-12-23)
+
+- **Git Graph splits can be resized** by dragging: the branch column width, the left column of commit details and of Changes, the commit info height above the changed files, and the staged / unstaged split. Each size is remembered in `localStorage`.
+- **Git Graph commit filter**: a bar above the log filters the loaded commits by text (subject, hash or ref, all words must match) and by author, with a "shown of total" count and a clear button. Graph lines are hidden while a filter is active. The commit right-click menu has **Show Only Commits by ...**. Filters stay across reloads.
+- **Maximize terminal**: a button in the terminal bar makes the terminal fill the main area, hiding the panes and status bar. Click again to restore.
+- **Open from the command line** (Explorer "Open with"): new `launch_path` command in `src-tauri/src/main.rs`. A folder argument opens that folder instead of the last session. A file argument restores the last session and opens the file in a tab, and the file is added to the asset scope so image and 3D previews work outside the opened folder.
+- **New app icon**: `src-tauri/icons/` regenerated from the new `icon.svg`. The unused Android and iOS icon sets were removed. A stale Cargo build cache had kept the old icon in the exe; `cargo clean -p tiny-editor --release` fixed it.
+- The exe is 8,317,952 bytes.
+
 ## Command palette modes (2026-12-17)
 
 - The command palette (Ctrl+Shift+P) opens with `>` and lists commands. Delete the `>` and it searches files by name, with the same matching and filters as Ctrl+P and `file.js:120[:5]`. With nothing typed it lists the open files. `:120` or `:120:5` goes to a line, `@name` lists the symbols of the current file. Ctrl+P is unchanged.

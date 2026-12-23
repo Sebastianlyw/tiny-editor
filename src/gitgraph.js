@@ -29,14 +29,18 @@ panel.innerHTML = `
     <button data-act="push" title="Push the current branch to its tracked remote branch (or to origin with --set-upstream)">Push</button>
     <button data-act="close" class="gclose" title="Close Git Graph">x</button>
   </div>
-  <div class="gbody"><div class="gbranches"></div><div class="gbtoggle"></div><div class="glogwrap"><div class="glog"></div>
+  <div class="gbody"><div class="gbranches"></div><div class="gbsplit" title="Drag to resize"></div><div class="gbtoggle"></div><div class="glogwrap">
+    <div class="gfilter"><input class="gftext" placeholder="Filter commits: message, hash or ref" spellcheck="false">
+      <select class="gfauthor" title="Filter by author"><option value="">All authors</option></select>
+      <span class="gfcount"></span><button class="gfclear" title="Clear filters">x</button></div><div class="glog"></div>
     <div class="gdetail" hidden><div class="gdsplit"></div>
-      <div class="gdleft"><div class="gdinfo"></div><div class="gdfhead"></div><div class="gdfiles"></div></div>
+      <div class="gdleft"><div class="gcolsplit"></div><div class="gdinfo"></div><div class="growsplit gdisplit"></div><div class="gdfhead"></div><div class="gdfiles"></div></div>
       <div class="gddiff"></div></div></div>
     <div class="gchanges" hidden>
-      <div class="gcfiles">
+      <div class="gcfiles"><div class="gcolsplit"></div>
         <div class="gcpane" data-staged="1"><div class="gchead"><button data-back title="Back to the commit graph">◂ Graph</button><span class="gctitle"></span><span style="flex:1"></span>
           <button data-all>Unstage All</button><button data-sel>Unstage Selected</button></div><div class="gclist"></div></div>
+        <div class="growsplit gcpsplit"></div>
         <div class="gcpane" data-staged=""><div class="gchead"><span class="gctitle"></span><span style="flex:1"></span>
           <button data-all>Stage All</button><button data-sel>Stage Selected</button></div><div class="gclist"></div></div>
       </div>
@@ -65,6 +69,46 @@ function setBranchesHidden(hidden) {
 }
 branchToggle.onclick = () => setBranchesHidden(!bodyEl.classList.contains("nobranches"));
 setBranchesHidden(localStorage.getItem("gitBranchesHidden") === "1");
+
+// ------------------------------------------------------------------ resizable splits
+// Drags a handle; `move` gets the pointer offset from the start. `done` saves the size.
+function dragSplit(handle, move, done) {
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, start = move.begin?.();
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("drag");
+    const onMove = (m) => move(m.clientX - sx, m.clientY - sy, start);
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.classList.remove("drag");
+      done();
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+  });
+}
+const clamp = (v, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, v));
+
+// Branch column width.
+{
+  const saved = Number(localStorage.getItem("gitBranchesWidth"));
+  if (saved) branchesEl.style.width = saved + "px";
+  const move = (dx, dy, w) => { branchesEl.style.width = clamp(w + dx, 160, bodyEl.clientWidth - 300) + "px"; };
+  move.begin = () => branchesEl.offsetWidth;
+  dragSplit(q(".gbsplit"), move, () => localStorage.setItem("gitBranchesWidth", String(branchesEl.offsetWidth)));
+}
+
+// Left/right column split of a two-column grid (commit details, Changes).
+function columnSplit(grid, left, key) {
+  const saved = Number(localStorage.getItem(key));
+  if (saved) grid.style.gridTemplateColumns = `${saved}px minmax(0, 1fr)`;
+  const move = (dx, dy, w) => { grid.style.gridTemplateColumns = `${clamp(w + dx, 160, grid.clientWidth - 160)}px minmax(0, 1fr)`; };
+  move.begin = () => left.offsetWidth;
+  dragSplit(left.querySelector(".gcolsplit"), move, () => localStorage.setItem(key, String(left.offsetWidth)));
+}
 
 q(".gbar").onclick = (e) => {
   const act = e.target.closest("button")?.dataset.act;
@@ -212,6 +256,8 @@ function commitMenu(e, c) {
   showMenu(e, [
     ["New Branch from This Commit...", () => createBranch(c.hash, false)],
     ["Copy Commit Hash", () => navigator.clipboard.writeText(c.hash)],
+    null,
+    [`Show Only Commits by ${c.author}`, () => { fAuthor.value = c.author; applyFilter(); }],
   ]);
 }
 
@@ -401,6 +447,7 @@ function renderLog() {
     row.className = "grow guncommitted";
     row.textContent = `● Uncommitted changes (${changes.length})`;
     row.title = "Click to stage files and commit";
+    row.dataset.uncommitted = "1";
     row.onclick = () => showChanges(true);
     frag.appendChild(row);
   }
@@ -443,6 +490,8 @@ function renderLog() {
     hash.textContent = c.hash.slice(0, 8);
     row.title = c.hash;
     row.dataset.hash = c.hash;
+    row.dataset.author = c.author;
+    row.dataset.text = (c.subject + "\n" + c.hash + "\n" + c.refs.join("\n")).toLowerCase();
     if (c.hash === selHash) row.classList.add("sel");
     row.append(graph, msg, author, date, hash);
     row.onclick = () => selectCommit(c.hash);
@@ -456,9 +505,52 @@ function renderLog() {
     frag.appendChild(empty);
   }
   logEl.replaceChildren(frag);
+  fillAuthors();
+  applyFilter();
   // A selected commit that left the graph (amended, branch deleted) closes its details.
   if (selHash && !data.commits.some((c) => c.hash === selHash)) closeDetail();
 }
+
+// ------------------------------------------------------------------ commit filter
+// Filters the loaded commits by text (subject, hash, refs) and author. While a
+// filter is active the graph lines are hidden, since the shown rows are no
+// longer adjacent. Filters are kept across reloads.
+const fText = q(".gftext"), fAuthor = q(".gfauthor"), fCount = q(".gfcount"), fClear = q(".gfclear");
+
+function fillAuthors() {
+  const counts = new Map();
+  for (const c of data.commits) counts.set(c.author, (counts.get(c.author) || 0) + 1);
+  const cur = fAuthor.value;
+  const opts = [new Option("All authors", "")];
+  for (const a of [...counts.keys()].sort((a, b) => a.localeCompare(b))) opts.push(new Option(`${a} (${counts.get(a)})`, a));
+  if (cur && !counts.has(cur)) opts.push(new Option(`${cur} (0)`, cur));
+  fAuthor.replaceChildren(...opts);
+  fAuthor.value = cur;
+}
+
+function applyFilter() {
+  const words = fText.value.toLowerCase().split(/\s+/).filter(Boolean), author = fAuthor.value;
+  const active = !!(words.length || author);
+  let shown = 0, total = 0;
+  for (const row of logEl.children) {
+    if (row.dataset.uncommitted) { row.hidden = active; continue; }
+    if (!row.dataset.hash) continue;
+    total++;
+    const ok = (!author || row.dataset.author === author) && words.every((w) => row.dataset.text.includes(w));
+    row.hidden = !ok;
+    if (ok) shown++;
+  }
+  logEl.classList.toggle("filtered", active);
+  fCount.textContent = active ? `${shown} of ${total}` : "";
+  fClear.hidden = !active;
+}
+
+let filterTimer = 0;
+fText.oninput = () => { clearTimeout(filterTimer); filterTimer = setTimeout(applyFilter, 120); };
+fText.onkeydown = (e) => { if (e.key === "Escape" && fText.value) { e.stopPropagation(); fText.value = ""; applyFilter(); } };
+fAuthor.onchange = applyFilter;
+fClear.onclick = () => { fText.value = ""; fAuthor.value = ""; applyFilter(); };
+fClear.hidden = true;
 
 // ------------------------------------------------------------------ commit details
 // Clicking a commit opens its message, changed files and per-file diff below
@@ -591,6 +683,20 @@ q(".gdsplit").onpointerdown = (e) => {
   };
 };
 
+columnSplit(detailEl, q(".gdleft"), "gitDetailLeftWidth");
+
+// Height of the commit info above the changed-files list.
+{
+  const saved = Number(localStorage.getItem("gitDetailInfoHeight"));
+  if (saved) { infoEl.style.height = saved + "px"; infoEl.style.maxHeight = "none"; }
+  const move = (dx, dy, h) => {
+    infoEl.style.maxHeight = "none";
+    infoEl.style.height = clamp(h + dy, 30, q(".gdleft").clientHeight - 60) + "px";
+  };
+  move.begin = () => infoEl.offsetHeight;
+  dragSplit(q(".gdisplit"), move, () => localStorage.setItem("gitDetailInfoHeight", String(infoEl.offsetHeight)));
+}
+
 // ------------------------------------------------------------------ changes
 // SourceTree-style staging: staged and unstaged lists, a diff of the clicked
 // file, and a commit box. Selection and the diff survive reloads.
@@ -605,6 +711,24 @@ const STATUS = { M: ["M", "#e5c07b", "Modified"], A: ["+", "#98c379", "Added"], 
 let changes = [], top = null, diffFor = null, savedMsg = "";
 const MAX_FILES = 2000;
 const changesBtn = q("[data-act=changes]");
+
+columnSplit(changesEl, q(".gcfiles"), "gitChangesLeftWidth");
+
+// Staged / unstaged list split: the staged pane gets a fixed share of the column.
+{
+  const [stagedEl, unstagedEl] = panes.map((p) => p.el);
+  const apply = (frac) => { stagedEl.style.flex = `${frac} 1 0`; unstagedEl.style.flex = `${1 - frac} 1 0`; };
+  const saved = Number(localStorage.getItem("gitStagedFrac"));
+  if (saved) apply(saved);
+  let frac = saved || 0.5;
+  const move = (dx, dy, s) => {
+    const total = s.a + s.b;
+    frac = clamp((s.a + dy) / total, 60 / total, 1 - 60 / total);
+    apply(frac);
+  };
+  move.begin = () => ({ a: stagedEl.offsetHeight, b: unstagedEl.offsetHeight });
+  dragSplit(q(".gcpsplit"), move, () => localStorage.setItem("gitStagedFrac", String(frac)));
+}
 
 const isConflict = (c) => c.x === "U" || c.y === "U" || (c.x === c.y && "AD".includes(c.x));
 const stagedFiles = () => changes.filter((c) => !isConflict(c) && c.x !== " " && c.x !== "?").map((c) => ({ ...c, s: c.x }));

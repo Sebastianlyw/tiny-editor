@@ -2434,4 +2434,14 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && k === "w") { e.preventDefault(); if (focusRight) { if (ractive) closeRightTab(ractive); } else if (active) closeTab(active); }
 });
 
-restoreSession();
+startup();
+
+// A file or folder given on the command line (Explorer "Open with") wins over
+// the last session: a folder replaces it, a file opens in a tab on top of it.
+async function startup() {
+  let launch = null;
+  try { launch = await invoke("launch_path"); } catch {}
+  if (launch?.is_dir) return void (await openFolderPath(launch.path));
+  await restoreSession();
+  if (launch) await openFile(launch.path);
+}
